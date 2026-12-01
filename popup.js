@@ -270,3 +270,25 @@ $("checkUpdate").addEventListener("click", async () => {
   showUpdate(await updateStatus(true), true);
 });
 updateStatus(false).then((info) => showUpdate(info));
+
+// --------------------------------------------------------------- 대댓글 바꾸기 (댓글 세트)
+$("replySetFile").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  const msg = $("replyMsg");
+  if (!file) return;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || !tab.url?.startsWith("https://crack.wrtn.ai/")) { msg.textContent = "크랙 작품 화면(댓글이 보이는 곳)을 먼저 열어 주세요."; return; }
+  msg.textContent = "화면에서 댓글을 찾는 중…";
+  const payload = { type: "RR_LOAD_SET", name: file.name.replace(/\.(md|txt)$/i, ""), text: await file.text() };
+  let res = null;
+  try { res = await chrome.tabs.sendMessage(tab.id, payload); } catch (_) {}
+  if (!res) {
+    try {
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["reply/content.js"] });
+      res = await chrome.tabs.sendMessage(tab.id, payload);
+    } catch (e) { res = { ok: false, error: e.message }; }
+  }
+  if (!res?.ok) { msg.textContent = res?.error || "실행하지 못했어요."; return; }
+  msg.textContent = `맞는 댓글 ${res.matched}/${res.total}개를 찾았어요.` + (res.missing?.length ? ` 화면에 없는 댓글: ${res.missing.join(", ")}.` : "") + "\n화면 오른쪽 아래 창에서 확인하고 「체크한 댓글 바꾸기」를 눌러요.";
+});
