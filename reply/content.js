@@ -404,14 +404,17 @@
   (async () => { try { if (cs) loadedSet = (await cs.get(SET_KEY))[SET_KEY] || null; } catch (e) {} })();
 
   // ───────── 팝업과 주고받기 ─────────
+  async function loadSet(text, name) {
+    const blocks = parseSet(text);
+    if (!blocks.length) return { ok: false, error: '파일에서 머릿말 댓글(＾ 0o0 …)을 찾지 못했어요.' };
+    loadedSet = { name: name || '댓글 세트', blocks };
+    if (cs) cs.set({ [SET_KEY]: loadedSet }).catch(() => {});
+    return openWithSet();
+  }
   if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((msg, _s, reply) => {
       if (msg?.type === 'RR_LOAD_SET') {
-        const blocks = parseSet(msg.text);
-        if (!blocks.length) { reply({ ok: false, error: '파일에서 머릿말 댓글(＾ 0o0 …)을 찾지 못했어요.' }); return; }
-        loadedSet = { name: msg.name || '댓글 세트', blocks };
-        if (cs) cs.set({ [SET_KEY]: loadedSet }).catch(() => {});
-        openWithSet().then(reply, (e) => reply({ ok: false, error: e.message }));
+        loadSet(msg.text, msg.name).then(reply, (e) => reply({ ok: false, error: e.message }));
         return true;
       }
       if (msg?.type === 'RR_OPEN') {
@@ -425,4 +428,5 @@
   // 테스트용
   window.__crackReplyRewriterParse = parseSet;
   window.__crackReplyRewriterSplit = splitLong;
+  window.__crackReplyRewriterLoad = loadSet;
 })();
