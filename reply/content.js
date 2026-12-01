@@ -365,7 +365,7 @@
           <div class="foot">
             <label class="opt"><input type="checkbox" data-opt="split" ${opts.split ? 'checked' : ''}>${max}자 넘는 글은 문단 단위로 나눠 달기</label>
             <label class="opt"><input type="checkbox" data-opt="file" ${opts.file ? 'checked' : ''}>지우기 전에 원문을 .txt로 받기</label>
-            <div class="msg ${over || empty ? 'bad' : ''}" data-msg>${over ? `${max}자 넘는 글이 있어요. 나눠 달기를 켜거나 줄여 주세요.` : empty ? '새 대댓글이 비어 있는 댓글이 있어요.' : armed ? `지운 대댓글 ${del}개는 되돌릴 수 없어요. 한 번 더 누르면 시작해요.` : ''}</div>
+            <div class="msg ${over || empty ? 'bad' : ''}" data-msg>${over ? `${max}자 넘는 글이 있어요. 나눠 달기를 켜거나 줄여 주세요.` : empty ? '새 대댓글이 비어 있는 댓글이 있어요.' : armed ? (del ? `지운 대댓글 ${del}개는 되돌릴 수 없어요. 한 번 더 누르면 시작해요.` : '한 번 더 누르면 시작해요.') : ''}</div>
             <div class="btns">
               <button class="btn gray" data-bak>백업만 받기</button>
               <button class="btn ${armed ? 'danger' : ''}" data-run ${!sel.length || over || empty ? 'disabled' : ''}>${armed ? '정말 바꾸기' : `${sel.length}개 댓글 바꾸기`}</button>
@@ -411,7 +411,7 @@
       running = true; stopAsked = false;
       const { entry, txt } = backup(ps);
       await saveBackup(entry);
-      if (opts.file) downloadText(`대댓글백업_${stamp()}.txt`, txt);
+      if (opts.file && ps.some((p) => p.old.length)) downloadText(`대댓글백업_${stamp()}.txt`, txt);
       const total = ps.reduce((a, p) => a + (p.create ? 1 : 0) + p.old.length + p.posts.length, 0) || 1;
       let stepDone = 0;
       const status = Object.fromEntries(ps.map((p) => [p.i, 'wait']));
@@ -474,7 +474,7 @@
           }
           status[p.i] = 'ok'; done++;
         }
-        result = { ok: true, msg: `댓글 ${done}개를 바꿨어요.${opts.file ? ' 원문은 받은 백업 파일에 있어요.' : ''}` };
+        result = { ok: true, msg: `댓글 ${done}개를 바꿨어요.${opts.file && ps.some((p) => p.old.length) ? ' 원문은 받은 백업 파일에 있어요.' : ''}` };
       } catch (e) {
         if (cur) status[cur.i] = e.stopped ? 'skip' : 'bad';
         ps.forEach((p) => { if (status[p.i] === 'wait') status[p.i] = 'skip'; });
