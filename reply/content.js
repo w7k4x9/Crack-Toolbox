@@ -201,6 +201,29 @@
     await waitFor(() => !findTextarea(block)?.value, 3000);
   }
 
+  // 맨 위 댓글 입력칸 (댓글 덩어리 밖에 있는 textarea)
+  function topComposer() {
+    const ta = [...document.querySelectorAll('textarea')].find((t) => !t.closest('div.border-b') && !t.closest('#crack-reply-rewriter'));
+    if (!ta) return null;
+    let c = ta, btn = null;
+    for (let i = 0; i < 6 && c && !btn; i++) { c = c.parentElement; btn = c && [...c.querySelectorAll('button')].find((b) => b.innerText.trim() === '등록'); }
+    return btn ? { ta, btn } : null;
+  }
+  const blockByTitle = (title) => headerBlocks().find((b) => norm(titleOf(b)) === norm(title));
+
+  async function postTopComment(text, title) {
+    const c = topComposer();
+    if (!c) throw new Error('댓글 입력칸을 찾지 못했어요.');
+    setReactValue(c.ta, text);
+    const btn = await waitFor(() => { const x = topComposer(); return x && !x.btn.disabled ? x.btn : null; }, 4000);
+    if (!btn) throw new Error('댓글 등록 버튼이 켜지지 않았어요.');
+    realClick(btn);
+    const block = await waitFor(() => blockByTitle(title));
+    if (!block) throw new Error('새 댓글이 화면에 나타나지 않았어요.');
+    await sleep(500);
+    return block;
+  }
+
   // ───────── 상태 ─────────
   let loadedSet = null; // { name, blocks: [{title, header, replies}] }
   let panel = null;
@@ -211,7 +234,7 @@
   // missing: 세트에는 있는데 화면에 없는 제목
   function showPanel(targets, missing = [], heading = '') {
     closePanel();
-    const max = Math.max(...targets.map((t) => { const ta = findTextarea(t.block); return ta && ta.maxLength > 0 ? ta.maxLength : DEFAULT_MAX; }), 0) || DEFAULT_MAX;
+    const max = Math.max(...targets.map((t) => { const ta = t.block && findTextarea(t.block); return ta && ta.maxLength > 0 ? ta.maxLength : DEFAULT_MAX; }), 0) || DEFAULT_MAX;
 
     panel = document.createElement('div');
     panel.id = 'crack-reply-rewriter';
@@ -235,7 +258,7 @@
     if (missing.length) {
       const m = document.createElement('div');
       m.style.cssText = 'border:1px solid #6b4b00;background:#2b2210;border-radius:8px;padding:8px;margin-bottom:8px;color:#ffcf70';
-      m.innerHTML = `<b>화면에 없는 댓글 ${missing.length}개</b> (건너뛰어요)<br>${missing.map((t) => '· ' + esc(t)).join('<br>')}<br><span style="color:#bbb">댓글이 아직 안 달렸거나, 아래로 더 내려야 보이는 경우예요.</span>`;
+      m.innerHTML = `<b>화면에 없는 댓글 ${missing.length}개</b> (댓글 입력칸을 못 찾아서 건너뛰어요)<br>${missing.map((t) => '· ' + esc(t)).join('<br>')}<br><span style="color:#bbb">댓글이 아직 안 달렸거나, 아래로 더 내려야 보이는 경우예요.</span>`;
       list.appendChild(m);
     }
     if (!targets.length) list.insertAdjacentHTML('beforeend', '<div style="color:#f99">바꿀 댓글이 없어요. 작품 화면의 댓글이 보이는 상태에서 다시 해 주세요.</div>');
@@ -243,12 +266,12 @@
     targets.forEach((t, ti) => {
       const row = document.createElement('div');
       row.style.cssText = 'border:1px solid #333;border-radius:8px;padding:8px;margin-bottom:8px';
-      const mineOld = t.oldReplies.filter((r) => r.author === t.author);
+      const mineOld = t.create ? [] : t.oldReplies.filter((r) => r.author === t.author);
       const others = t.oldReplies.length - mineOld.length;
       row.innerHTML = `
         <label style="display:flex;gap:6px;align-items:flex-start;cursor:pointer">
           <input type="checkbox" data-on="${ti}" checked style="margin-top:3px">
-          <span><b>${esc(t.title)}</b><br><span style="color:#aaa" data-sum="${ti}"></span>${others ? `<br><span style="color:#ffcf70">다른 사람 대댓글 ${others}개는 그대로 둬요</span>` : ''}</span>
+          <span>${t.create ? '<span style="background:#1f6f43;color:#fff;border-radius:4px;padding:0 5px;font-size:11px;margin-right:4px">새로 작성</span>' : ''}<b>${esc(t.title)}</b><br><span style="color:#aaa" data-sum="${ti}"></span>${others ? `<br><span style="color:#ffcf70">다른 사람 대댓글 ${others}개는 그대로 둬요</span>` : ''}</span>
         </label>
         <details style="margin-top:6px"><summary style="cursor:pointer;color:#9cdcfe">새 대댓글 보기·고치기</summary><div data-new="${ti}"></div></details>`;
       list.appendChild(row);
@@ -276,11 +299,11 @@
     };
     function refresh() {
       plan().forEach((p, ti) => {
-        const mine = p.oldReplies.filter((r) => r.author === p.author).length;
+        const mine = p.create ? 0 : p.oldReplies.filter((r) => r.author === p.author).length;
         const n = p.posts.length;
         const raw = p.newReplies.length;
         panel.querySelector(`[data-sum="${ti}"]`).innerHTML =
-          `기존 ${mine}개 지우고 → 새로 ${n}개 달기` + (n !== raw ? ` <span style="color:#ffcf70">(${raw}개를 나눠서 ${n}개)</span>` : '') +
+          (p.create ? `머릿말 댓글을 새로 쓰고 → 대댓글 ${n}개 달기` : `기존 ${mine}개 지우고 → 새로 ${n}개 달기`) + (n !== raw ? ` <span style="color:#ffcf70">(${raw}개를 나눠서 ${n}개)</span>` : '') +
           (p.tooLong ? ` <span style="color:#f88">${max}자 넘는 글 ${p.tooLong}개</span>` : '') +
           (p.source === 'keep' ? ' <span style="color:#888">· 지금 내용 그대로</span>' : '');
       });
@@ -290,7 +313,7 @@
 
     const backup = (ps) => {
       const entry = { at: new Date().toISOString(), url: location.href, set: loadedSet?.name || null,
-        comments: ps.map((p) => ({ title: p.title, old: p.oldReplies.filter((r) => r.author === p.author).map((r) => r.text), new: p.posts })) };
+        comments: ps.map((p) => ({ title: p.title, created: !!p.create, old: p.create ? [] : p.oldReplies.filter((r) => r.author === p.author).map((r) => r.text), new: p.posts })) };
       const txt = entry.comments.map((c) => `＾ ${c.title}\n` + c.old.map((o, i) => `(기존 대댓${i + 1})\n${o}`).join('\n\n')).join('\n\n\n');
       return { entry, txt };
     };
@@ -307,18 +330,27 @@
       if (!ps.length) return log('체크한 댓글이 없어요.');
       if (ps.some((p) => !p.posts.length)) return log('새 대댓글이 비어 있는 댓글이 있어요.');
       if (ps.some((p) => p.tooLong)) return log(`${max}자 넘는 글이 있어요. 나눠 달기를 켜거나 줄여 주세요.`);
-      const delN = ps.reduce((a, p) => a + p.oldReplies.filter((r) => r.author === p.author).length, 0);
+      const delN = ps.reduce((a, p) => a + (p.create ? 0 : p.oldReplies.filter((r) => r.author === p.author).length), 0);
       const addN = ps.reduce((a, p) => a + p.posts.length, 0);
-      if (!confirm(`댓글 ${ps.length}개의 대댓글을 바꿔요.\n\n지울 대댓글 ${delN}개 · 새로 달 대댓글 ${addN}개\n\n삭제는 되돌릴 수 없어요. 지우기 전에 원문을 백업 파일로 받아요. 진행할까요?`)) return;
+      const newN = ps.filter((p) => p.create).length;
+      if (!confirm(`댓글 ${ps.length}개의 대댓글을 바꿔요.\n\n${newN ? `새로 쓸 머릿말 댓글 ${newN}개 · ` : ''}지울 대댓글 ${delN}개 · 새로 달 대댓글 ${addN}개\n\n삭제는 되돌릴 수 없어요. 지우기 전에 원문을 백업 파일로 받아요. 진행할까요?`)) return;
       ev.target.disabled = true;
       const { entry, txt } = backup(ps);
       await saveBackup(entry);
       downloadText(`대댓글백업_${stamp()}.txt`, txt);
       log('백업 저장 완료');
       let done = 0;
+      // 새로 쓰는 댓글은 최신이 맨 위에 오니까 파일의 뒤쪽부터 써서 파일 순서대로 보이게
+      const order = [...ps.filter((p) => p.create).reverse(), ...ps.filter((p) => !p.create)];
       try {
-        for (const p of ps) {
+        for (const p of order) {
           log(`■ ${p.title}`);
+          if (p.create) {
+            const existing = blockByTitle(p.title);
+            if (existing) { p.block = existing; }
+            else { log('  머릿말 댓글 쓰는 중'); p.block = await postTopComment(p.header, p.title); await jitter(1200, 2000); }
+            p.author = authorOf(p.block);
+          }
           await ensureExpanded(p.block);
           // 화면에서 다시 읽어 작성자 본인 것만
           const mine = replyItems(p.block).filter((it) => authorOf(it) === p.author);
@@ -360,7 +392,7 @@
   async function openWithSet() {
     if (!loadedSet) return { ok: false, error: '댓글 세트가 없어요.' };
     const blocks = headerBlocks();
-    if (!blocks.length) return { ok: false, error: '이 화면에서 머릿말 댓글을 못 찾았어요. 작품 화면에서 댓글이 보이게 한 뒤 다시 눌러 주세요.' };
+    if (!blocks.length && !topComposer()) return { ok: false, error: '이 화면에서 댓글을 못 찾았어요. 작품 화면에서 댓글이 보이게 한 뒤 다시 눌러 주세요.' };
     const targets = [];
     const matched = new Set();
     for (const b of blocks) {
@@ -369,9 +401,15 @@
       matched.add(e);
       targets.push(await snapshot(b, e.replies, 'set'));
     }
-    const missing = loadedSet.blocks.filter((e) => !matched.has(e)).map((e) => e.title);
-    showPanel(targets, missing, `「${loadedSet.name}」 · 맞는 댓글 ${targets.length}/${loadedSet.blocks.length}개`);
-    return { ok: true, matched: targets.length, total: loadedSet.blocks.length, missing };
+    const missingEntries = loadedSet.blocks.filter((e) => !matched.has(e));
+    const missing = missingEntries.map((e) => e.title);
+    const canCreate = !!topComposer();
+    for (const e of missingEntries) if (canCreate) targets.push({ block: null, create: true, title: e.title, header: e.header, author: '', oldReplies: [], newReplies: e.replies, source: 'set' });
+    // 파일 순서대로 보여 주기
+    const idx = (t) => loadedSet.blocks.findIndex((e) => norm(e.title) === norm(t.title));
+    targets.sort((a, b) => idx(a) - idx(b));
+    showPanel(targets, canCreate ? [] : missing, `「${loadedSet.name}」 · 있는 댓글 ${matched.size}개` + (missing.length ? ` · 새로 쓸 댓글 ${missing.length}개` : ''));
+    return { ok: true, matched: matched.size, total: loadedSet.blocks.length, missing, create: canCreate };
   }
 
   // 댓글 하나로 열기

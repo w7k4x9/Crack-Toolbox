@@ -290,5 +290,5 @@ $("replySetFile").addEventListener("change", async (event) => {
     } catch (e) { res = { ok: false, error: e.message }; }
   }
   if (!res?.ok) { msg.textContent = res?.error || "실행하지 못했어요."; return; }
-  msg.textContent = `맞는 댓글 ${res.matched}/${res.total}개를 찾았어요.` + (res.missing?.length ? ` 화면에 없는 댓글: ${res.missing.join(", ")}.` : "") + "\n화면 오른쪽 아래 창에서 확인하고 「체크한 댓글 바꾸기」를 눌러요.";
+  msg.textContent = `파일의 댓글 ${res.total}개 중 ${res.matched}개는 화면에 있어요.` + (res.missing?.length ? (res.create ? ` 없는 ${res.missing.length}개는 머릿말부터 새로 써요.` : ` 없는 댓글: ${res.missing.join(", ")}.`) : "") + "\n화면 오른쪽 아래 창에서 확인하고 「체크한 댓글 바꾸기」를 눌러요.";
 });
