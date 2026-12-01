@@ -294,6 +294,7 @@ function replyResult(res) {
 }
 function replyShowLoaded(set) {
   $("replyLoaded").hidden = !set;
+  $("replyDot").hidden = !set;
   if (!set) return;
   $("replySetName").textContent = set.name;
   $("replySetInfo").textContent = `머릿말 댓글 ${set.n}개 · 마지막으로 넣은 세트`;
@@ -320,3 +321,21 @@ replyTab().then(async (tab) => {
   if (!tab) return;
   try { const ping = await chrome.tabs.sendMessage(tab.id, { type: "RR_PING" }); replyShowLoaded(ping?.set); } catch (_) {}
 });
+
+// --------------------------------------------------------------- 탭
+const TAB_KEY = "toolbox.popupTab";
+function showTab(name) {
+  document.querySelectorAll(".tabs [data-tab]").forEach((b) => { const on = b.dataset.tab === name; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
+  document.querySelectorAll(".tab[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== name; });
+  try { localStorage.setItem(TAB_KEY, name); } catch (_) {}
+}
+document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+// 지금 연 화면에 맞는 탭부터: 스토리 수정 → 자동 입력, 작품 화면 → 대댓글, 그 밖은 마지막에 본 탭
+chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+  const url = tab?.url || "";
+  let name = null;
+  if (url.startsWith("https://crack.wrtn.ai/builder/story")) name = "fill";
+  else if (/^https:\/\/crack\.wrtn\.ai\/detail\//.test(url)) name = "reply";
+  if (!name) { try { name = localStorage.getItem(TAB_KEY); } catch (_) {} }
+  showTab(["fill", "reply", "tools"].includes(name) ? name : "fill");
+}).catch(() => showTab("fill"));
