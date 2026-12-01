@@ -154,22 +154,36 @@
     return out;
   }
 
+  // 답글 버튼의 "답글 N개" = 실제 대댓글 수 (화면에는 10개까지만 보이고 나머지는 [더보기])
+  const replyCount = (block) => Number(((replyBtnOf(block)?.getAttribute('aria-label') || '').match(/\d+/) || [0])[0]);
+  const moreBtnOf = (block) => [...block.querySelectorAll('button')].find((b) => b.innerText.trim() === '더보기' && !b.closest('span.whitespace-pre-line'));
+
+  async function expandAll(block) {
+    for (let i = 0; i < 20; i++) {
+      const more = moreBtnOf(block);
+      if (!more) break;
+      const n = replyItems(block).length;
+      realClick(more);
+      await waitFor(() => replyItems(block).length > n || !moreBtnOf(block), 5000);
+      await sleep(250);
+    }
+  }
+
   async function ensureExpanded(block) {
     const btn = replyBtnOf(block);
     if (btn.getAttribute('aria-expanded') !== 'true') {
       realClick(btn);
       await waitFor(() => findTextarea(block));
-      // 목록이 다 뜰 때까지 잠깐
-      const want = Number((btn.getAttribute('aria-label').match(/\d+/) || [0])[0]);
-      await waitFor(() => replyItems(block).length >= want, 4000);
+      await waitFor(() => replyItems(block).length >= Math.min(replyCount(block), 10), 4000);
       await sleep(300);
     }
+    await expandAll(block);
   }
 
   // ───────── 삭제 / 등록 ─────────
   async function deleteReply(block, item) {
     const text = bodyOf(item).textContent;
-    const before = replyItems(block).length;
+    const before = replyItems(block).length, beforeN = replyCount(block);
     realClick(item.querySelector('button[aria-label="댓글 옵션 더보기"]'));
     const del = await waitFor(() => [...document.querySelectorAll('[role="menuitem"]')].find((e) => e.textContent.trim() === '삭제하기'), 4000);
     if (!del) {
@@ -183,7 +197,7 @@
       return [...dlg.querySelectorAll('button')].reverse().find((b) => /^(삭제|삭제하기|확인|네)$/.test(b.innerText.trim()));
     }, 3000);
     if (ok) realClick(ok);
-    const gone = await waitFor(() => !item.isConnected || replyItems(block).length < before || !replyItems(block).some((it) => bodyOf(it).textContent === text));
+    const gone = await waitFor(() => replyCount(block) < beforeN || !item.isConnected || replyItems(block).length < before);
     if (!gone) throw new Error('삭제가 반영되지 않았어요.');
   }
 
@@ -191,14 +205,19 @@
     await ensureExpanded(block);
     const ta = await waitFor(() => findTextarea(block));
     if (!ta) throw new Error('답글 입력칸을 찾지 못했어요.');
-    const before = replyItems(block).length;
+    const beforeN = replyCount(block);
     setReactValue(ta, text);
     const btn = await waitFor(() => { const b = findSubmit(block); return b && !b.disabled ? b : null; }, 4000);
     if (!btn) throw new Error('등록 버튼이 켜지지 않았어요.');
     realClick(btn);
-    const ok = await waitFor(() => replyItems(block).length > before || replyItems(block).some((it) => bodyOf(it).textContent.trim() === text.trim()));
-    if (!ok) throw new Error('등록이 반영되지 않았어요. (글자 수 제한일 수 있어요)');
+    // "답글 N개" 숫자가 늘면 등록된 것 (10개 넘으면 새 글이 [더보기] 뒤에 숨어서 목록만 보면 안 됨)
+    const ok = await waitFor(() => replyCount(block) > beforeN, 15000);
+    if (!ok) {
+      const left = findTextarea(block)?.value;
+      throw new Error(left ? '등록이 안 됐어요. 입력칸에 글이 그대로 남아 있어요.' : '등록됐는지 확인하지 못했어요. 새로고침해서 확인해 주세요.');
+    }
     await waitFor(() => !findTextarea(block)?.value, 3000);
+    await expandAll(block);
   }
 
   // 맨 위 댓글 입력칸 (댓글 덩어리 밖에 있는 textarea)
@@ -459,12 +478,16 @@
           }
           step('답글 여는 중');
           await ensureExpanded(p.block);
-          const mine = replyItems(p.block).filter((it) => authorOf(it) === p.author);
-          for (const [k, it] of mine.entries()) {
-            step(`지우는 중 ${k + 1}/${mine.length}`);
+          const mineNow = () => replyItems(p.block).filter((it) => authorOf(it) === p.author);
+          const delTotal = mineNow().length;
+          for (let k = 0; k < 60; k++) {
+            const it = mineNow()[0];
+            if (!it) break;
+            step(`지우는 중 ${k + 1}/${delTotal}`);
             await deleteReply(p.block, it);
-            tick();
+            if (k < p.old.length) tick();
             await jitter(700, 1400);
+            await expandAll(p.block);
           }
           for (const [k, t] of p.posts.entries()) {
             step(`다는 중 ${k + 1}/${p.posts.length}`);
