@@ -215,7 +215,7 @@
 
     panel = document.createElement('div');
     panel.id = 'crack-reply-rewriter';
-    panel.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;width:440px;max-height:82vh;display:flex;flex-direction:column;background:#1e1e1e;color:#eee;border:1px solid #444;border-radius:12px;font:13px/1.45 system-ui,-apple-system,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5)';
+    panel.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;width:440px;max-width:calc(100vw - 32px);max-height:82vh;display:flex;flex-direction:column;background:#1e1e1e;color:#eee;border:1px solid #444;border-radius:12px;font:13px/1.45 system-ui,-apple-system,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5)';
     panel.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px 6px">
         <b>↻ 대댓글 바꾸기</b><button data-x style="background:none;border:0;color:#aaa;font-size:18px;cursor:pointer">×</button>
