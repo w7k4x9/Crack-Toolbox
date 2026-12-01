@@ -32,9 +32,15 @@
     <!-- 댓글 세트 -->
     <div class="cap">대댓글 바꾸기 <span class="faint">· 작품 화면 댓글에서</span></div>
     <label class="filebtn"><input id="replySetFile" type="file" accept=".md,.txt,text/plain,text/markdown">
-      <b>댓글 세트 넣기</b>
-      <span>머릿말 댓글의 대댓글을 파일의 (대댓1)(대댓2)… 로 바꿔요</span>
+      <b>댓글 세트 파일 고르기</b>
+      <span>제목이 같은 머릿말 댓글을 찾아 대댓글을 파일 내용으로 바꿔요 · 없으면 새로 써요</span>
     </label>
+    <section class="group" id="replyLoaded" hidden>
+      <div class="group-row">
+        <div class="grow"><div class="row-title" id="replySetName"></div><div class="sub small" id="replySetInfo"></div></div>
+        <button class="btn" id="replyReopen">다시 열기</button>
+      </div>
+    </section>
     <p id="replyMsg" class="hint"></p>
 
     <!-- TXT 자동 입력 -->

@@ -226,153 +226,266 @@
 
   // ───────── 상태 ─────────
   let loadedSet = null; // { name, blocks: [{title, header, replies}] }
-  let panel = null;
-  const closePanel = () => { panel?.remove(); panel = null; };
+  let host = null, root = null;
+  let running = false, stopAsked = false;
+  const closePanel = () => { if (running) return; host?.remove(); host = null; root = null; };
 
-  // ───────── 패널 ─────────
-  // targets: [{ block, title, oldReplies:[{author,text}], newReplies:[string], source }]
-  // missing: 세트에는 있는데 화면에 없는 제목
+  // ───────── 패널 (버전 설정 창과 같은 모양) ─────────
+  const CSS = `
+    :host { all: initial; }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "Pretendard", "Malgun Gothic", system-ui, sans-serif; letter-spacing: -0.01em; }
+    .card {
+      --accent:#007AFF; --accent-soft:rgba(0,122,255,.2); --text:#1D1D1F; --text2:#6E6E73; --sep:rgba(60,60,67,.18);
+      --fill:rgba(120,120,128,.12); --fill2:rgba(120,120,128,.2); --field:#FFFFFF; --glass:rgba(242,242,247,.94);
+      --glass-border:rgba(255,255,255,.65); --ring:rgba(0,0,0,.1); --ok:#1A7F37; --warn:#B25F00; --danger:#D70015; --shadow:0 22px 60px rgba(0,0,0,.22);
+      color-scheme: light;
+    }
+    @media (prefers-color-scheme: dark) {
+      .card {
+        --accent:#0A84FF; --accent-soft:rgba(10,132,255,.3); --text:#F5F5F7; --text2:#A1A1A6; --sep:rgba(84,84,88,.6);
+        --fill:rgba(120,120,128,.24); --fill2:rgba(120,120,128,.34); --field:rgba(120,120,128,.24); --glass:rgba(30,30,32,.9);
+        --glass-border:rgba(255,255,255,.1); --ring:rgba(0,0,0,.5); --ok:#30D158; --warn:#FFB340; --danger:#FF453A; --shadow:0 22px 60px rgba(0,0,0,.55);
+        color-scheme: dark;
+      }
+    }
+    .card { width: 380px; max-width: calc(100vw - 32px); max-height: calc(100vh - 100px); display: flex; flex-direction: column;
+            background: var(--glass); color: var(--text); border: .5px solid var(--glass-border); border-radius: 16px;
+            font-size: 13px; line-height: 1.45; box-shadow: 0 0 0 .5px var(--ring), var(--shadow);
+            -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%); word-break: keep-all; }
+    .card.mini .body, .card.mini .foot { display: none; }
+    .hd { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; }
+    .hd b { font-size: 15px; font-weight: 700; flex: 1; }
+    .icon { width: 24px; height: 24px; border-radius: 12px; background: var(--fill); border: 0; color: var(--text2); cursor: pointer; font-size: 14px; line-height: 1; padding: 0; }
+    .icon:hover { background: var(--fill2); color: var(--text); }
+    .sub { color: var(--text2); font-size: 12px; padding: 0 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .stats { display: flex; gap: 6px; padding: 8px 14px 0; flex-wrap: wrap; }
+    .stat { background: var(--fill); border-radius: 8px; padding: 4px 8px; font-size: 12px; color: var(--text2); }
+    .stat b { color: var(--text); font-variant-numeric: tabular-nums; }
+    .body { overflow: auto; padding: 8px 10px; flex: 1; min-height: 60px; }
+    .row { border-radius: 10px; padding: 8px; display: flex; gap: 8px; align-items: flex-start; }
+    .row:hover { background: var(--fill); }
+    .row input[type=checkbox] { margin: 3px 0 0; accent-color: var(--accent); }
+    .row .main { flex: 1; min-width: 0; }
+    .row .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .row .d { color: var(--text2); font-size: 12px; }
+    .row .st { font-size: 13px; width: 18px; text-align: center; }
+    .badge { display: inline-block; font-size: 10.5px; font-weight: 600; border-radius: 5px; padding: 0 5px; margin-right: 4px; vertical-align: 1px; }
+    .badge.new { background: var(--accent-soft); color: var(--accent); }
+    .badge.split { background: var(--fill2); color: var(--text2); }
+    .badge.bad { background: rgba(215,0,21,.12); color: var(--danger); }
+    .edit { color: var(--accent); font-size: 12px; background: none; border: 0; padding: 0; cursor: pointer; }
+    .eds { margin-top: 6px; }
+    .eds .cap { display: flex; justify-content: space-between; font-size: 11px; color: var(--text2); margin-top: 6px; }
+    .eds .cap .over { color: var(--danger); font-weight: 600; }
+    textarea { width: 100%; margin-top: 2px; background: var(--field); color: var(--text); border: .5px solid var(--sep); border-radius: 8px;
+               padding: 6px 8px; font-size: 12px; line-height: 1.4; outline: none; resize: vertical; min-height: 64px; }
+    textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .note { margin: 4px 8px 8px; padding: 8px 10px; border-radius: 10px; background: var(--fill); color: var(--text2); font-size: 12px; }
+    .note.warn { color: var(--warn); }
+    .foot { padding: 10px 14px 14px; border-top: .5px solid var(--sep); }
+    .opt { display: flex; align-items: center; gap: 6px; color: var(--text2); font-size: 12px; margin-bottom: 4px; cursor: pointer; }
+    .opt input { accent-color: var(--accent); margin: 0; }
+    .btns { display: flex; gap: 8px; margin-top: 10px; }
+    .btn { flex: 1; border: 0; border-radius: 8px; padding: 9px; font-size: 13px; font-weight: 600; cursor: pointer; background: var(--accent); color: #fff; }
+    .btn:hover { filter: brightness(.96); }
+    .btn:disabled { opacity: .45; cursor: default; }
+    .btn.gray { flex: 0 0 auto; background: var(--fill); color: var(--text); padding: 9px 12px; }
+    .btn.danger { background: var(--danger); }
+    .bar { height: 6px; background: var(--fill); border-radius: 99px; overflow: hidden; margin: 2px 0 8px; }
+    .bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+    .msg { font-size: 12.5px; white-space: pre-wrap; }
+    .msg.good { color: var(--ok); } .msg.bad { color: var(--danger); }
+  `;
+
+  function mount() {
+    if (!host || !host.isConnected) {
+      host = document.createElement('div');
+      host.id = 'crack-reply-rewriter';
+      host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483000;';
+      root = host.attachShadow({ mode: 'open' });
+      document.documentElement.appendChild(host);
+    }
+    return root;
+  }
+
+  // targets: [{ block, create, title, header, author, oldReplies:[{author,text}], newReplies:[string], source }]
+  // missing: 세트에는 있는데 화면에 없고, 새로 쓸 수도 없는 제목
   function showPanel(targets, missing = [], heading = '') {
-    closePanel();
+    if (running) return;
+    const r = mount();
     const max = Math.max(...targets.map((t) => { const ta = t.block && findTextarea(t.block); return ta && ta.maxLength > 0 ? ta.maxLength : DEFAULT_MAX; }), 0) || DEFAULT_MAX;
+    // 편집 상태
+    const st = targets.map((t) => ({ on: true, texts: [...t.newReplies], open: false }));
+    const opts = { split: true, file: true };
+    let armed = 0; // 확인 대기 타이머
 
-    panel = document.createElement('div');
-    panel.id = 'crack-reply-rewriter';
-    panel.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;width:440px;max-width:calc(100vw - 32px);max-height:82vh;display:flex;flex-direction:column;background:#1e1e1e;color:#eee;border:1px solid #444;border-radius:12px;font:13px/1.45 system-ui,-apple-system,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5)';
-    panel.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px 6px">
-        <b>↻ 대댓글 바꾸기</b><button data-x style="background:none;border:0;color:#aaa;font-size:18px;cursor:pointer">×</button>
-      </div>
-      <div style="padding:0 14px;color:#aaa">${esc(heading)}</div>
-      <div data-list style="overflow:auto;padding:8px 14px;flex:1"></div>
-      <div style="padding:8px 14px 12px;border-top:1px solid #333">
-        <label style="display:flex;gap:6px;align-items:center;color:#ccc;margin-bottom:6px"><input type="checkbox" data-split checked> ${max}자 넘는 대댓글은 문단 단위로 나눠 달기</label>
-        <div style="display:flex;gap:6px">
-          <button data-run style="flex:1;padding:8px;border-radius:8px;border:0;background:#e5484d;color:#fff;cursor:pointer;font-weight:600">체크한 댓글 바꾸기</button>
-          <button data-bak style="padding:8px;border-radius:8px;border:1px solid #555;background:#2a2a2a;color:#eee;cursor:pointer">백업만 받기</button>
-        </div>
-        <div data-log style="margin-top:8px;white-space:pre-line;color:#9cdcfe;max-height:120px;overflow:auto"></div>
-      </div>`;
-    const list = panel.querySelector('[data-list]');
-
-    if (missing.length) {
-      const m = document.createElement('div');
-      m.style.cssText = 'border:1px solid #6b4b00;background:#2b2210;border-radius:8px;padding:8px;margin-bottom:8px;color:#ffcf70';
-      m.innerHTML = `<b>화면에 없는 댓글 ${missing.length}개</b> (댓글 입력칸을 못 찾아서 건너뛰어요)<br>${missing.map((t) => '· ' + esc(t)).join('<br>')}<br><span style="color:#bbb">댓글이 아직 안 달렸거나, 아래로 더 내려야 보이는 경우예요.</span>`;
-      list.appendChild(m);
-    }
-    if (!targets.length) list.insertAdjacentHTML('beforeend', '<div style="color:#f99">바꿀 댓글이 없어요. 작품 화면의 댓글이 보이는 상태에서 다시 해 주세요.</div>');
-
-    targets.forEach((t, ti) => {
-      const row = document.createElement('div');
-      row.style.cssText = 'border:1px solid #333;border-radius:8px;padding:8px;margin-bottom:8px';
-      const mineOld = t.create ? [] : t.oldReplies.filter((r) => r.author === t.author);
-      const others = t.oldReplies.length - mineOld.length;
-      row.innerHTML = `
-        <label style="display:flex;gap:6px;align-items:flex-start;cursor:pointer">
-          <input type="checkbox" data-on="${ti}" checked style="margin-top:3px">
-          <span>${t.create ? '<span style="background:#1f6f43;color:#fff;border-radius:4px;padding:0 5px;font-size:11px;margin-right:4px">새로 작성</span>' : ''}<b>${esc(t.title)}</b><br><span style="color:#aaa" data-sum="${ti}"></span>${others ? `<br><span style="color:#ffcf70">다른 사람 대댓글 ${others}개는 그대로 둬요</span>` : ''}</span>
-        </label>
-        <details style="margin-top:6px"><summary style="cursor:pointer;color:#9cdcfe">새 대댓글 보기·고치기</summary><div data-new="${ti}"></div></details>`;
-      list.appendChild(row);
-      const box = row.querySelector(`[data-new="${ti}"]`);
-      t.newReplies.forEach((txt, ri) => {
-        const ta = document.createElement('textarea');
-        ta.dataset.t = `${ti}:${ri}`;
-        ta.rows = 4;
-        ta.style.cssText = 'width:100%;margin-top:6px;background:#111;color:#ddd;border:1px solid #333;border-radius:6px;font:12px/1.4 monospace;box-sizing:border-box';
-        ta.value = txt;
-        ta.oninput = refresh;
-        box.appendChild(ta);
-      });
-    });
-    document.body.appendChild(panel);
-
-    const log = (m) => { const el = panel?.querySelector('[data-log]'); if (el) { el.textContent += m + '\n'; el.scrollTop = 1e9; } };
-    const plan = () => {
-      const split = panel.querySelector('[data-split]').checked;
-      return targets.map((t, ti) => {
-        const raw = [...panel.querySelectorAll(`[data-new="${ti}"] textarea`)].map((x) => x.value.replace(/\s+$/, '')).filter((x) => x.trim());
-        const posts = split ? raw.flatMap((x) => splitLong(x, max)) : raw;
-        return { ...t, on: panel.querySelector(`[data-on="${ti}"]`).checked, posts, tooLong: posts.filter((p) => p.length > max).length };
-      });
+    const oldMine = (t) => (t.create ? [] : t.oldReplies.filter((x) => x.author === t.author));
+    const postsOf = (i) => {
+      const raw = st[i].texts.map((x) => x.replace(/\s+$/, '')).filter((x) => x.trim());
+      return opts.split ? raw.flatMap((x) => splitLong(x, max)) : raw;
     };
-    function refresh() {
-      plan().forEach((p, ti) => {
-        const mine = p.create ? 0 : p.oldReplies.filter((r) => r.author === p.author).length;
-        const n = p.posts.length;
-        const raw = p.newReplies.length;
-        panel.querySelector(`[data-sum="${ti}"]`).innerHTML =
-          (p.create ? `머릿말 댓글을 새로 쓰고 → 대댓글 ${n}개 달기` : `기존 ${mine}개 지우고 → 새로 ${n}개 달기`) + (n !== raw ? ` <span style="color:#ffcf70">(${raw}개를 나눠서 ${n}개)</span>` : '') +
-          (p.tooLong ? ` <span style="color:#f88">${max}자 넘는 글 ${p.tooLong}개</span>` : '') +
-          (p.source === 'keep' ? ' <span style="color:#888">· 지금 내용 그대로</span>' : '');
-      });
+    const plan = () => targets.map((t, i) => ({ ...t, i, on: st[i].on, posts: postsOf(i), old: oldMine(t) }));
+
+    function render() {
+      const ps = plan(), sel = ps.filter((p) => p.on);
+      const del = sel.reduce((a, p) => a + p.old.length, 0), add = sel.reduce((a, p) => a + p.posts.length, 0);
+      const mk = sel.filter((p) => p.create).length, over = sel.some((p) => p.posts.some((x) => x.length > max));
+      const empty = sel.some((p) => !p.posts.length);
+      r.innerHTML = `<style>${CSS}</style>
+        <div class="card">
+          <div class="hd"><b>대댓글 바꾸기</b><button class="icon" data-min title="접기">–</button><button class="icon" data-x title="닫기">✕</button></div>
+          <div class="sub">${esc(heading)}</div>
+          <div class="stats">
+            <span class="stat">댓글 <b>${sel.length}</b></span>
+            ${mk ? `<span class="stat">새로 쓰기 <b>${mk}</b></span>` : ''}
+            <span class="stat">지울 대댓글 <b>${del}</b></span>
+            <span class="stat">달 대댓글 <b>${add}</b></span>
+          </div>
+          <div class="body">
+            ${missing.length ? `<div class="note warn">화면에 없는 댓글 ${missing.length}개는 건너뛰어요<br>${missing.map((x) => '· ' + esc(x)).join('<br>')}</div>` : ''}
+            ${targets.length ? '' : '<div class="note">바꿀 댓글이 없어요. 작품 화면의 댓글이 보이는 상태에서 다시 해 주세요.</div>'}
+            ${ps.map((p) => {
+              const raw = st[p.i].texts.filter((x) => x.trim()).length;
+              const others = p.create ? 0 : p.oldReplies.length - p.old.length;
+              const tooLong = p.posts.filter((x) => x.length > max).length;
+              return `<div class="row">
+                <input type="checkbox" data-on="${p.i}" ${p.on ? 'checked' : ''}>
+                <div class="main">
+                  <div class="t">${p.create ? '<span class="badge new">새로 작성</span>' : ''}${esc(p.title)}</div>
+                  <div class="d">${p.create ? '머릿말 댓글을 쓰고 ' : `기존 ${p.old.length}개 지우고 → `}새로 ${p.posts.length}개 달기
+                    ${p.posts.length !== raw ? '<span class="badge split">나눠 달기</span>' : ''}${tooLong ? `<span class="badge bad">${max}자 넘음</span>` : ''}
+                    ${p.source === 'keep' ? '· 지금 내용 그대로' : ''}${others ? ` · 다른 사람 대댓글 ${others}개는 그대로` : ''}
+                    <button class="edit" data-ed="${p.i}">${st[p.i].open ? '접기' : '내용 보기'}</button></div>
+                  ${st[p.i].open ? `<div class="eds">${st[p.i].texts.map((x, k) => `
+                    <div class="cap"><span>대댓${k + 1}</span><span class="${x.length > max && !opts.split ? 'over' : ''}">${x.length}자${x.length > max && opts.split ? ` → ${splitLong(x, max).length}개로` : ''}</span></div>
+                    <textarea data-tx="${p.i}:${k}">${esc(x)}</textarea>`).join('')}</div>` : ''}
+                </div></div>`;
+            }).join('')}
+          </div>
+          <div class="foot">
+            <label class="opt"><input type="checkbox" data-opt="split" ${opts.split ? 'checked' : ''}>${max}자 넘는 글은 문단 단위로 나눠 달기</label>
+            <label class="opt"><input type="checkbox" data-opt="file" ${opts.file ? 'checked' : ''}>지우기 전에 원문을 .txt로 받기</label>
+            <div class="msg ${over || empty ? 'bad' : ''}" data-msg>${over ? `${max}자 넘는 글이 있어요. 나눠 달기를 켜거나 줄여 주세요.` : empty ? '새 대댓글이 비어 있는 댓글이 있어요.' : armed ? `지운 대댓글 ${del}개는 되돌릴 수 없어요. 한 번 더 누르면 시작해요.` : ''}</div>
+            <div class="btns">
+              <button class="btn gray" data-bak>백업만 받기</button>
+              <button class="btn ${armed ? 'danger' : ''}" data-run ${!sel.length || over || empty ? 'disabled' : ''}>${armed ? '정말 바꾸기' : `${sel.length}개 댓글 바꾸기`}</button>
+            </div>
+          </div>
+        </div>`;
+      wire();
     }
-    panel.querySelector('[data-split]').onchange = refresh;
-    refresh();
+
+    function wire() {
+      r.querySelector('[data-x]').onclick = closePanel;
+      r.querySelector('[data-min]').onclick = () => r.querySelector('.card').classList.toggle('mini');
+      r.querySelectorAll('[data-on]').forEach((el) => { el.onchange = () => { st[+el.dataset.on].on = el.checked; armed = 0; render(); }; });
+      r.querySelectorAll('[data-ed]').forEach((el) => { el.onclick = () => { st[+el.dataset.ed].open = !st[+el.dataset.ed].open; render(); }; });
+      r.querySelectorAll('[data-opt]').forEach((el) => { el.onchange = () => { opts[el.dataset.opt] = el.checked; render(); }; });
+      r.querySelectorAll('[data-tx]').forEach((el) => {
+        el.oninput = () => { const [i, k] = el.dataset.tx.split(':').map(Number); st[i].texts[k] = el.value; };
+        el.onchange = () => render(); // 다 고치고 나면 숫자 다시 계산
+      });
+      r.querySelector('[data-bak]').onclick = async () => {
+        const ps = plan().filter((p) => p.on);
+        const { entry, txt } = backup(ps);
+        await saveBackup(entry);
+        downloadText(`대댓글백업_${stamp()}.txt`, txt);
+        const m = r.querySelector('[data-msg]'); m.className = 'msg good'; m.textContent = `백업 받았어요 (댓글 ${ps.length}개).`;
+      };
+      r.querySelector('[data-run]').onclick = () => {
+        if (!armed) { armed = setTimeout(() => { armed = 0; if (!running) render(); }, 5000); render(); return; }
+        clearTimeout(armed); armed = 0;
+        run(plan().filter((p) => p.on));
+      };
+    }
 
     const backup = (ps) => {
       const entry = { at: new Date().toISOString(), url: location.href, set: loadedSet?.name || null,
-        comments: ps.map((p) => ({ title: p.title, created: !!p.create, old: p.create ? [] : p.oldReplies.filter((r) => r.author === p.author).map((r) => r.text), new: p.posts })) };
-      const txt = entry.comments.map((c) => `＾ ${c.title}\n` + c.old.map((o, i) => `(기존 대댓${i + 1})\n${o}`).join('\n\n')).join('\n\n\n');
+        comments: ps.map((p) => ({ title: p.title, created: !!p.create, old: p.old.map((x) => x.text), new: p.posts })) };
+      const txt = `${document.title}\n${location.href}\n${new Date().toLocaleString()}\n\n` +
+        entry.comments.map((c) => `＾ ${c.title}${c.created ? ' (새로 작성)' : ''}\n` + (c.old.length ? c.old.map((o, i) => `(기존 대댓${i + 1})\n${o}`).join('\n\n') : '(기존 대댓글 없음)')).join('\n\n\n');
       return { entry, txt };
     };
 
-    panel.querySelector('[data-x]').onclick = closePanel;
-    panel.querySelector('[data-bak]').onclick = async () => {
-      const { entry, txt } = backup(plan().filter((p) => p.on));
-      await saveBackup(entry);
-      downloadText(`대댓글백업_${stamp()}.txt`, txt);
-      log(`백업 저장했어요 (댓글 ${entry.comments.length}개).`);
-    };
-    panel.querySelector('[data-run]').onclick = async (ev) => {
-      const ps = plan().filter((p) => p.on);
-      if (!ps.length) return log('체크한 댓글이 없어요.');
-      if (ps.some((p) => !p.posts.length)) return log('새 대댓글이 비어 있는 댓글이 있어요.');
-      if (ps.some((p) => p.tooLong)) return log(`${max}자 넘는 글이 있어요. 나눠 달기를 켜거나 줄여 주세요.`);
-      const delN = ps.reduce((a, p) => a + (p.create ? 0 : p.oldReplies.filter((r) => r.author === p.author).length), 0);
-      const addN = ps.reduce((a, p) => a + p.posts.length, 0);
-      const newN = ps.filter((p) => p.create).length;
-      if (!confirm(`댓글 ${ps.length}개의 대댓글을 바꿔요.\n\n${newN ? `새로 쓸 머릿말 댓글 ${newN}개 · ` : ''}지울 대댓글 ${delN}개 · 새로 달 대댓글 ${addN}개\n\n삭제는 되돌릴 수 없어요. 지우기 전에 원문을 백업 파일로 받아요. 진행할까요?`)) return;
-      ev.target.disabled = true;
+    async function run(ps) {
+      running = true; stopAsked = false;
       const { entry, txt } = backup(ps);
       await saveBackup(entry);
-      downloadText(`대댓글백업_${stamp()}.txt`, txt);
-      log('백업 저장 완료');
+      if (opts.file) downloadText(`대댓글백업_${stamp()}.txt`, txt);
+      const total = ps.reduce((a, p) => a + (p.create ? 1 : 0) + p.old.length + p.posts.length, 0) || 1;
+      let stepDone = 0;
+      const status = Object.fromEntries(ps.map((p) => [p.i, 'wait']));
+      let now = '', result = null;
+      const icon = { wait: '○', run: '⏳', ok: '✓', bad: '⚠️', skip: '–' };
+      const paintRun = () => {
+        r.innerHTML = `<style>${CSS}</style>
+          <div class="card">
+            <div class="hd"><b>${result ? (result.ok ? '다 바꿨어요' : '멈췄어요') : '대댓글 바꾸는 중'}</b><button class="icon" data-min title="접기">–</button>${result ? '<button class="icon" data-x title="닫기">✕</button>' : ''}</div>
+            <div class="sub">${esc(heading)}</div>
+            <div class="body">
+              ${ps.map((p) => `<div class="row"><span class="st">${icon[status[p.i]]}</span><div class="main"><div class="t">${esc(p.title)}</div>
+                <div class="d">${status[p.i] === 'run' ? esc(now) : status[p.i] === 'ok' ? `${p.create ? '새로 쓰고 ' : `${p.old.length}개 지우고 `}${p.posts.length}개 달았어요` : status[p.i] === 'skip' ? '하지 않았어요' : status[p.i] === 'bad' ? esc(result?.error || '') : '기다리는 중'}</div></div></div>`).join('')}
+            </div>
+            <div class="foot">
+              <div class="bar"><i style="width:${Math.round((stepDone / total) * 100)}%"></i></div>
+              <div class="msg ${result ? (result.ok ? 'good' : 'bad') : ''}">${result ? esc(result.msg) : stopAsked ? '지금 하던 것만 끝내고 멈춰요…' : '이 탭은 화면에 띄워 두세요. 끝날 때까지 다른 곳을 누르지 마세요.'}</div>
+              <div class="btns">${result ? '<button class="btn gray" data-bak2>백업 다시 받기</button><button class="btn" data-close>닫기</button>' : `<button class="btn gray" data-stop ${stopAsked ? 'disabled' : ''} style="flex:1">중지</button>`}</div>
+            </div>
+          </div>`;
+        r.querySelector('[data-min]').onclick = () => r.querySelector('.card').classList.toggle('mini');
+        r.querySelector('[data-stop]')?.addEventListener('click', () => { stopAsked = true; paintRun(); });
+        r.querySelector('[data-x]')?.addEventListener('click', closePanel);
+        r.querySelector('[data-close]')?.addEventListener('click', closePanel);
+        r.querySelector('[data-bak2]')?.addEventListener('click', () => downloadText(`대댓글백업_${stamp()}.txt`, txt));
+      };
+      const step = (text) => { now = text; paintRun(); };
+      const tick = () => { stepDone++; paintRun(); };
+      const checkStop = () => { if (stopAsked) throw Object.assign(new Error('중지했어요.'), { stopped: true }); };
       let done = 0;
       // 새로 쓰는 댓글은 최신이 맨 위에 오니까 파일의 뒤쪽부터 써서 파일 순서대로 보이게
       const order = [...ps.filter((p) => p.create).reverse(), ...ps.filter((p) => !p.create)];
+      paintRun();
+      let cur = null;
       try {
         for (const p of order) {
-          log(`■ ${p.title}`);
+          cur = p; checkStop();
+          status[p.i] = 'run';
           if (p.create) {
             const existing = blockByTitle(p.title);
-            if (existing) { p.block = existing; }
-            else { log('  머릿말 댓글 쓰는 중'); p.block = await postTopComment(p.header, p.title); await jitter(1200, 2000); }
+            if (existing) p.block = existing;
+            else { step('머릿말 댓글 쓰는 중'); p.block = await postTopComment(p.header, p.title); await jitter(1200, 2000); }
+            tick();
             p.author = authorOf(p.block);
           }
+          step('답글 여는 중');
           await ensureExpanded(p.block);
-          // 화면에서 다시 읽어 작성자 본인 것만
           const mine = replyItems(p.block).filter((it) => authorOf(it) === p.author);
-          for (const [i, it] of mine.entries()) {
-            log(`  지우는 중 ${i + 1}/${mine.length}`);
+          for (const [k, it] of mine.entries()) {
+            step(`지우는 중 ${k + 1}/${mine.length}`);
             await deleteReply(p.block, it);
+            tick();
             await jitter(700, 1400);
           }
-          for (const [i, txt2] of p.posts.entries()) {
-            log(`  다는 중 ${i + 1}/${p.posts.length}`);
-            await postReply(p.block, txt2);
+          for (const [k, t] of p.posts.entries()) {
+            step(`다는 중 ${k + 1}/${p.posts.length}`);
+            await postReply(p.block, t);
+            tick();
             await jitter(1200, 2200);
           }
-          done++;
+          status[p.i] = 'ok'; done++;
         }
-        log(`✅ 댓글 ${done}개 다 바꿨어요.`);
+        result = { ok: true, msg: `댓글 ${done}개를 바꿨어요.${opts.file ? ' 원문은 받은 백업 파일에 있어요.' : ''}` };
       } catch (e) {
-        log(`⚠️ 멈췄어요: ${e.message}\n여기까지 끝난 댓글 ${done}개. 원문은 백업 파일에 있어요.`);
+        if (cur) status[cur.i] = e.stopped ? 'skip' : 'bad';
+        ps.forEach((p) => { if (status[p.i] === 'wait') status[p.i] = 'skip'; });
+        result = { ok: false, error: e.message, msg: `${e.stopped ? '중지했어요.' : e.message}\n끝난 댓글 ${done}개 · 원문은 백업에 있어요.` };
       } finally {
-        ev.target.disabled = false;
+        running = false;
+        paintRun();
       }
-    };
+    }
+
+    render();
   }
 
   async function snapshot(block, newReplies, source) {
@@ -453,9 +566,10 @@
       const btn = replyBtnOf(block);
       const b = document.createElement('button');
       b.type = 'button';
-      b.textContent = '↻ 대댓글';
+      b.textContent = '↻ 대댓글 바꾸기';
       b.title = '크랙 툴박스: 이 댓글의 대댓글 바꾸기';
-      b.style.cssText = 'height:24px;padding:0 8px;font-size:12px;border:1px solid #555;border-radius:4px;background:transparent;color:inherit;cursor:pointer;margin-left:4px';
+      b.className = btn.className; // 크랙 답글 버튼과 같은 모양
+      b.style.cssText = 'margin-left:4px;padding:0 8px';
       b.onclick = (e) => { e.stopPropagation(); openOne(block); };
       btn.insertAdjacentElement('afterend', b);
     }

@@ -272,23 +272,51 @@ $("checkUpdate").addEventListener("click", async () => {
 updateStatus(false).then((info) => showUpdate(info));
 
 // --------------------------------------------------------------- 대댓글 바꾸기 (댓글 세트)
+async function replyTab() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab?.id && tab.url?.startsWith("https://crack.wrtn.ai/") ? tab : null;
+}
+async function replySend(tab, payload) {
+  try { const res = await chrome.tabs.sendMessage(tab.id, payload); if (res) return res; } catch (_) {}
+  try {
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["reply/content.js"] });
+    return await chrome.tabs.sendMessage(tab.id, payload);
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+function replyResult(res) {
+  const msg = $("replyMsg");
+  msg.className = "hint";
+  if (!res?.ok) { msg.textContent = res?.error || "실행하지 못했어요."; return; }
+  const miss = res.missing?.length || 0;
+  msg.textContent = `파일의 댓글 ${res.total}개 중 ${res.matched}개를 찾았어요.` +
+    (miss ? (res.create ? ` 없는 ${miss}개는 머릿말부터 새로 써요.` : ` 없는 댓글 ${miss}개는 건너뛰어요.`) : "") +
+    "\n작품 화면 오른쪽 아래 창에서 확인하고 바꾸기를 눌러 주세요.";
+}
+function replyShowLoaded(set) {
+  $("replyLoaded").hidden = !set;
+  if (!set) return;
+  $("replySetName").textContent = set.name;
+  $("replySetInfo").textContent = `머릿말 댓글 ${set.n}개 · 마지막으로 넣은 세트`;
+}
 $("replySetFile").addEventListener("change", async (event) => {
   const file = event.target.files[0];
   event.target.value = "";
-  const msg = $("replyMsg");
   if (!file) return;
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.id || !tab.url?.startsWith("https://crack.wrtn.ai/")) { msg.textContent = "크랙 작품 화면(댓글이 보이는 곳)을 먼저 열어 주세요."; return; }
-  msg.textContent = "화면에서 댓글을 찾는 중…";
-  const payload = { type: "RR_LOAD_SET", name: file.name.replace(/\.(md|txt)$/i, ""), text: await file.text() };
-  let res = null;
-  try { res = await chrome.tabs.sendMessage(tab.id, payload); } catch (_) {}
-  if (!res) {
-    try {
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["reply/content.js"] });
-      res = await chrome.tabs.sendMessage(tab.id, payload);
-    } catch (e) { res = { ok: false, error: e.message }; }
-  }
-  if (!res?.ok) { msg.textContent = res?.error || "실행하지 못했어요."; return; }
-  msg.textContent = `파일의 댓글 ${res.total}개 중 ${res.matched}개는 화면에 있어요.` + (res.missing?.length ? (res.create ? ` 없는 ${res.missing.length}개는 머릿말부터 새로 써요.` : ` 없는 댓글: ${res.missing.join(", ")}.`) : "") + "\n화면 오른쪽 아래 창에서 확인하고 「체크한 댓글 바꾸기」를 눌러요.";
+  const tab = await replyTab();
+  if (!tab) { $("replyMsg").textContent = "크랙 작품 화면(댓글이 보이는 곳)을 먼저 열어 주세요."; return; }
+  $("replyMsg").textContent = "댓글을 끝까지 불러와서 맞추는 중…";
+  const res = await replySend(tab, { type: "RR_LOAD_SET", name: file.name.replace(/\.(md|txt)$/i, ""), text: await file.text() });
+  replyResult(res);
+  const ping = await replySend(tab, { type: "RR_PING" });
+  replyShowLoaded(ping?.set);
+});
+$("replyReopen").addEventListener("click", async () => {
+  const tab = await replyTab();
+  if (!tab) return;
+  $("replyMsg").textContent = "댓글을 끝까지 불러와서 맞추는 중…";
+  replyResult(await replySend(tab, { type: "RR_OPEN" }));
+});
+replyTab().then(async (tab) => {
+  if (!tab) return;
+  try { const ping = await chrome.tabs.sendMessage(tab.id, { type: "RR_PING" }); replyShowLoaded(ping?.set); } catch (_) {}
 });
