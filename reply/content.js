@@ -388,9 +388,35 @@
     return loadedSet.blocks.find((b) => norm(b.title) === k) || null;
   }
 
+  // 댓글은 아래로 내려야 더 불러와진다. 끝까지 내려서 다 불러온 뒤 원래 자리로.
+  function scrollerOf(el) {
+    let sc = el;
+    while (sc && sc !== document.body) {
+      if (sc.scrollHeight > sc.clientHeight + 10 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY)) return sc;
+      sc = sc.parentElement;
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+  async function loadAllComments() {
+    const first = document.querySelector('button[aria-label^="답글"]') || topComposer()?.ta;
+    if (!first) return;
+    const sc = scrollerOf(first);
+    const keep = sc.scrollTop;
+    let last = -1, same = 0;
+    for (let i = 0; i < 30 && same < 2; i++) {
+      sc.scrollTop = sc.scrollHeight;
+      await sleep(900);
+      const n = document.querySelectorAll('button[aria-label^="답글"]').length;
+      same = n === last ? same + 1 : 0;
+      last = n;
+    }
+    sc.scrollTop = keep;
+  }
+
   // 세트 전체로 열기
   async function openWithSet() {
     if (!loadedSet) return { ok: false, error: '댓글 세트가 없어요.' };
+    await loadAllComments();
     const blocks = headerBlocks();
     if (!blocks.length && !topComposer()) return { ok: false, error: '이 화면에서 댓글을 못 찾았어요. 작품 화면에서 댓글이 보이게 한 뒤 다시 눌러 주세요.' };
     const targets = [];
