@@ -35,7 +35,7 @@ async function scanAndSave(dirHandle) {
   showMsg('ok', '폴더를 스캔하는 중…');
   const index = await D.scanDearest(dirHandle);
   await chrome.storage.local.set({ [D.CACHE_KEY]: index });
-  $('title').textContent = `📁 ${index.rootName} 연결됨`;
+  $('title').textContent = `${index.rootName} 연결됨`;
   $('sub').textContent = `작품 버전 ${index.entries.length}개 인식됨 (최신 폴더 기준)`;
   showMsg('ok', index.entries.length
     ? `최신 폴더 ${index.entries.length}개를 인식했어요. 이제 크랙 내 작품이나 수정 화면에서 바로 자동 입력할 수 있어요!`
@@ -73,7 +73,7 @@ async function refresh() {
     await scanAndSave(handle);
     return;
   }
-  $('title').textContent = `📁 ${handle.name || 'Dearest'} 권한 필요`;
+  $('title').textContent = `${handle.name || 'Dearest'} 권한 필요`;
   $('sub').textContent = '크롬을 다시 열어서 읽기 권한을 한 번 더 허용해야 해요';
   $('grant').hidden = false;
   $('pick').classList.remove('primary');

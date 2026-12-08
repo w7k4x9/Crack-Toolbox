@@ -301,12 +301,12 @@ async function refreshDearestBox() {
   try {
     const st = await chrome.runtime.sendMessage({ type: "DEAREST_STATUS" });
     if (st?.ok) {
-      $("dearestTitle").textContent = `📁 ${st.rootName}`;
+      $("dearestTitle").textContent = `${st.rootName} 연결됨`;
       $("dearestSub").textContent = `최신 폴더 ${st.count}개 인식됨 · 내 작품에서 일괄/개별 자동 입력`;
       $("dearestConnect").textContent = "변경";
       $("dearestOpenPanel").hidden = false;
     } else if (st?.needPermission) {
-      $("dearestTitle").textContent = `📁 ${st.rootName || "Dearest"} (권한 필요)`;
+      $("dearestTitle").textContent = `${st.rootName || "Dearest"} (권한 필요)`;
       $("dearestSub").textContent = "크롬 재시작 후 읽기 권한을 한 번 더 허용해 주세요";
       $("dearestConnect").textContent = "권한 허용";
       $("dearestOpenPanel").hidden = true;

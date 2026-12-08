@@ -264,6 +264,7 @@
       --accent:#007AFF; --accent-soft:rgba(0,122,255,.18); --text:#1D1D1F; --text2:#6E6E73; --sep:rgba(60,60,67,.18);
       --fill:rgba(120,120,128,.12); --fill2:rgba(120,120,128,.22); --glass:rgba(242,242,247,.94);
       --glass-border:rgba(255,255,255,.65); --ring:rgba(0,0,0,.1); --ok:#1A7F37; --warn:#B25F00; --danger:#D70015; --shadow:0 22px 60px rgba(0,0,0,.22);
+      --seg-bg:rgba(0,0,0,.065); --seg-on:#FFFFFF;
       color-scheme: light;
     }
     @media (prefers-color-scheme: dark) {
@@ -271,6 +272,7 @@
         --accent:#0A84FF; --accent-soft:rgba(10,132,255,.28); --text:#F5F5F7; --text2:#A1A1A6; --sep:rgba(84,84,88,.6);
         --fill:rgba(120,120,128,.24); --fill2:rgba(120,120,128,.34); --glass:rgba(30,30,32,.9);
         --glass-border:rgba(255,255,255,.1); --ring:rgba(0,0,0,.5); --ok:#30D158; --warn:#FFB340; --danger:#FF453A; --shadow:0 22px 60px rgba(0,0,0,.55);
+        --seg-bg:rgba(255,255,255,.07); --seg-on:#636366;
         color-scheme: dark;
       }
     }
@@ -321,9 +323,9 @@
     .msg.warn { color: var(--warn); }
     .msg.bad { color: var(--danger); }
     .st { width: 18px; text-align: center; flex: 0 0 auto; }
-    .seg { display: flex; gap: 4px; padding: 3px; margin: 2px 14px 6px; background: var(--fill); border-radius: 9px; }
-    .seg button { flex: 1; border: 0; background: transparent; color: var(--text2); border-radius: 7px; padding: 5px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer; }
-    .seg button.on { background: var(--accent); color: #fff; }
+    .seg { display: flex; gap: 0; padding: 2px; margin: 2px 14px 6px; background: var(--seg-bg); border-radius: 7px; }
+    .seg button { flex: 1; border: 0; background: transparent; color: var(--text); border-radius: 5px; padding: 3px 10px; min-height: 22px; font-size: 11.5px; font-weight: 500; cursor: pointer; }
+    .seg button.on { background: var(--seg-on); box-shadow: 0 1px 2px rgba(0,0,0,.14), 0 0 0 .5px rgba(0,0,0,.05); font-weight: 600; }
   `;
 
   function paint(html, topPx = 68) {
@@ -650,7 +652,7 @@
   // ---------- /my(내 작품) 패널 ----------
   async function renderMyIdle() {
     if (collapsed) {
-      const r = paint('<button class="pill" id="open">📁 폴더 자동 입력</button>', 68);
+      const r = paint('<button class="pill" id="open">폴더 자동 입력</button>', 68);
       r.getElementById('open').onclick = () => { collapsed = false; tick(); };
       return;
     }
@@ -676,7 +678,7 @@
       const r = paint(`
         <div class="card">
           <div class="hd"><b>폴더 자동 입력</b><button class="icon" id="close">✕</button></div>
-          <div class="sub">📁 ${esc(status.rootName || 'Dearest')}</div>
+          <div class="sub">${esc(status.rootName || 'Dearest')}</div>
           <div class="foot" style="border-top:0">
             <p class="msg warn">크롬을 다시 열어서 폴더 읽기 권한을 한 번 더 허용해야 해요.</p>
             <button class="btn" id="grant">폴더 읽기 권한 다시 허용</button>
@@ -711,14 +713,14 @@
         <div class="hd">
           <b>폴더 자동 입력</b>
           <button class="icon" id="rescan" title="폴더·목록 새로고침">↻</button>
-          <button class="icon" id="folder" title="폴더 변경">📁</button>
-          <button class="icon" id="close" title="접기">✕</button>
+          <button class="icon" id="folder" title="폴더 변경">⋯</button>
+          <button class="icon" id="close" title="접기">×</button>
         </div>
         <div class="seg">
           <button type="button" data-mode="prompt" class="${!isCommentMode ? 'on' : ''}">프롬프트 입력</button>
           <button type="button" data-mode="comment" class="${isCommentMode ? 'on' : ''}">댓글세트 변경</button>
         </div>
-        <div class="sub">📁 ${esc(status.rootName)} · 내 스토리 ${rows.length}개 중 ${matchedRows.length}개 ${isCommentMode ? '댓글세트 매칭' : '매칭'}</div>
+        <div class="sub">${esc(status.rootName)} · 내 스토리 ${rows.length}개 중 ${matchedRows.length}개 ${isCommentMode ? '댓글세트 매칭' : '매칭'}</div>
         ${!isCommentMode ? `
         <div class="sec">
           <div style="font-size:11px;color:var(--text2)">입력할 항목</div>
@@ -842,7 +844,7 @@
 
     if (matchedRes.needFolder) {
       if (collapsed) {
-        const r = paint('<button class="pill" id="open">📁 폴더 자동 입력</button>', 108);
+        const r = paint('<button class="pill" id="open">폴더 자동 입력</button>', 108);
         r.getElementById('open').onclick = () => { collapsed = false; tick(); };
         return;
       }
@@ -860,14 +862,14 @@
     }
 
     if (matchedRes.needPermission) {
-      const r = paint('<button class="pill" id="grant">📁 폴더 권한 다시 허용</button>', 108);
+      const r = paint('<button class="pill" id="grant">폴더 권한 허용</button>', 108);
       r.getElementById('grant').onclick = () => sendBg({ type: 'DEAREST_OPEN_PICKER', autoClose: true });
       return;
     }
 
     const entry = matchedRes.entry || null;
     if (collapsed) {
-      const label = entry ? `📁 ${entry.latestDir} · 자동 입력` : '📁 폴더 자동 입력';
+      const label = entry ? `${entry.latestDir} · 자동 입력` : '폴더 자동 입력';
       const r = paint(`<button class="pill" id="open">${esc(label)}</button>`, 108);
       r.getElementById('open').onclick = () => { collapsed = false; tick(); };
       // "수정 화면 열면 바로 자동 시작"이 켜져 있으면 첫 진입 시 즉시 자동 입력!
@@ -891,7 +893,7 @@
         <div class="sub">${meta?.name ? `${meta.isAdult ? '[US] ' : '[S] '}${esc(meta.name)}` : '작품 정보 읽는 중…'}</div>
         ${entry ? `
           <div class="sec">
-            <div style="font-weight:600;font-size:12px">📁 ${esc(entry.latestDir)}${entry.subDir ? ` / ${esc(entry.subDir)}` : ''}</div>
+            <div style="font-weight:600;font-size:12px">${esc(entry.latestDir)}${entry.subDir ? ` / ${esc(entry.subDir)}` : ''}</div>
             <div style="font-size:11px;color:var(--text2);margin-top:2px">${esc(entry.pathLabel)}</div>
             <div class="chips" style="margin-top:8px">
               ${ALL_KINDS.map((k) => {
@@ -1003,7 +1005,7 @@
 
     if (matchedRes.needFolder) return hide();
     if (matchedRes.needPermission) {
-      const r = paint('<button class="pill" id="grant">💬 폴더 권한 다시 허용</button>', 68);
+      const r = paint('<button class="pill" id="grant">폴더 권한 허용</button>', 68);
       r.getElementById('grant').onclick = () => sendBg({ type: 'DEAREST_OPEN_PICKER', autoClose: true });
       return;
     }
@@ -1013,7 +1015,7 @@
       if (collapsed) return hide();
       const r = paint(`
         <div class="card">
-          <div class="hd"><b>댓글세트 자동 열기</b><button class="icon" id="close">✕</button></div>
+          <div class="hd"><b>댓글세트 자동 열기</b><button class="icon" id="close">×</button></div>
           <div class="foot" style="border-top:0">
             <p class="msg warn">이 작품(${esc(info?.name || '?')})의 최신 폴더에서 댓글세트 파일을 찾지 못했어요.</p>
           </div>
@@ -1023,7 +1025,7 @@
     }
 
     if (collapsed) {
-      const r = paint(`<button class="pill" id="open">💬 ${esc(entry.latestDir)} · 댓글세트 열기</button>`, 68);
+      const r = paint(`<button class="pill" id="open">${esc(entry.latestDir)} · 댓글세트</button>`, 68);
       r.getElementById('open').onclick = () => { collapsed = false; tick(); };
       if (prefs.autoRunOnDetail && detailAutoRanKey !== `${did}:${entry.latestDir}`) {
         detailAutoRanKey = `${did}:${entry.latestDir}`;
@@ -1037,11 +1039,11 @@
         <div class="hd">
           <b>댓글세트 자동 열기</b>
           <button class="icon" id="rescan" title="최신 폴더 다시 찾기">↻</button>
-          <button class="icon" id="close" title="접기">✕</button>
+          <button class="icon" id="close" title="접기">×</button>
         </div>
         <div class="sub">${info?.isAdult ? '[US] ' : '[S] '}${esc(info?.name || entry.title)}</div>
         <div class="sec">
-          <div style="font-weight:600;font-size:12px">📁 ${esc(entry.latestDir)}${entry.subDir ? ` / ${esc(entry.subDir)}` : ''}</div>
+          <div style="font-weight:600;font-size:12px">${esc(entry.latestDir)}${entry.subDir ? ` / ${esc(entry.subDir)}` : ''}</div>
           <div style="font-size:11px;color:var(--text2);margin-top:2px">${esc(entry.commentFileName)}</div>
         </div>
         <div class="foot">
