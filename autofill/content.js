@@ -404,21 +404,101 @@
         #crack-txt-autofill-overlay-v20 ol{margin:0;padding-left:20px}
         #crack-txt-autofill-overlay-v20 li{margin:4px 0;color:var(--tb-text2);white-space:pre-wrap}
         #crack-txt-autofill-overlay-v20 li.ok{color:var(--tb-ok)} #crack-txt-autofill-overlay-v20 li.warn{color:var(--tb-warn)} #crack-txt-autofill-overlay-v20 li.err{color:var(--tb-err)}
-        #crack-txt-autofill-overlay-v20 .actions{display:flex;gap:8px;align-items:center;padding:10px 0 0}
+        #crack-txt-autofill-overlay-v20 .actions{display:flex;gap:8px;align-items:center;padding:10px 0 0;flex-wrap:wrap}
         #crack-txt-autofill-overlay-v20 .actions span{color:var(--tb-warn)!important}
         #crack-txt-autofill-overlay-v20 button{border:0;border-radius:8px;padding:6px 12px;font:inherit;font-weight:600;cursor:pointer;background:var(--tb-fill);color:var(--tb-text)}
         #crack-txt-autofill-overlay-v20 button:hover{filter:brightness(.96)}
+        #crack-txt-autofill-overlay-v20 button:disabled{opacity:.45;cursor:default}
+        #crack-txt-autofill-overlay-v20 button.primary{background:var(--tb-accent);color:#fff}
+        #crack-txt-autofill-overlay-v20 .patch-box{margin-top:10px;padding:10px;border-radius:10px;background:var(--tb-fill);display:flex;flex-direction:column;gap:6px}
+        #crack-txt-autofill-overlay-v20 .patch-head{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;font-weight:600}
+        #crack-txt-autofill-overlay-v20 .patch-count{font-weight:500;color:var(--tb-text2);font-variant-numeric:tabular-nums}
+        #crack-txt-autofill-overlay-v20 .patch-count.over{color:var(--tb-err);font-weight:600}
+        #crack-txt-autofill-overlay-v20 .patch-pills{display:flex;flex-wrap:wrap;gap:4px}
+        #crack-txt-autofill-overlay-v20 .patch-pills button{padding:3px 8px;font-size:11.5px;border-radius:6px}
+        #crack-txt-autofill-overlay-v20 .patch-pills button.on{background:var(--tb-accent);color:#fff}
+        #crack-txt-autofill-overlay-v20 .patch-warn{font-size:11.5px;color:var(--tb-warn)}
+        #crack-txt-autofill-overlay-v20 .patch-box textarea{width:100%;min-height:84px;resize:vertical;border:.5px solid var(--tb-ring);border-radius:8px;padding:7px 8px;font:12px/1.45 inherit;background:rgba(255,255,255,.72);color:var(--tb-text);outline:none;box-sizing:border-box}
+        @media (prefers-color-scheme: dark){#crack-txt-autofill-overlay-v20 .patch-box textarea{background:rgba(0,0,0,.28)}}
       </style>
-      <h3>크랙 툴박스 · TXT 자동 입력</h3><ol></ol><div class="actions"><button data-stop>중단</button></div>`;
+      <h3>크랙 툴박스 · TXT 자동 입력</h3><ol></ol><div class="patch-slot"></div><div class="actions"><button data-stop>중단</button></div>`;
     document.body.appendChild(box);
     box.querySelector("[data-stop]").onclick = () => { abortRequested = true; };
     return {
+      box,
       log(text, type = "") {
         const li = document.createElement("li");
         li.className = type;
         li.textContent = text;
         box.querySelector("ol").appendChild(li);
         box.scrollTop = box.scrollHeight;
+      },
+      mountPatchNote(parsedPatch, pickInfo, warningText, onConfirm) {
+        const slot = box.querySelector(".patch-slot");
+        slot.innerHTML = "";
+        const entries = parsedPatch?.entries || [];
+        if (!entries.length) return null;
+        let selectedIdx = pickInfo?.index >= 0 ? pickInfo.index : 0;
+        const wrap = document.createElement("div");
+        wrap.className = "patch-box";
+        const head = document.createElement("div");
+        head.className = "patch-head";
+        const title = document.createElement("span");
+        title.textContent = "패치노트 (업데이트 내용)";
+        const count = document.createElement("span");
+        count.className = "patch-count";
+        head.append(title, count);
+
+        const pills = document.createElement("div");
+        pills.className = "patch-pills";
+        const ta = document.createElement("textarea");
+
+        const updateCount = () => {
+          const len = ta.value.length;
+          count.textContent = `${len}/300자`;
+          count.classList.toggle("over", len > 300);
+        };
+        const selectIndex = (idx) => {
+          selectedIdx = idx;
+          ta.value = entries[idx]?.body || "";
+          [...pills.children].forEach((b, i) => b.classList.toggle("on", i === idx));
+          updateCount();
+        };
+        entries.forEach((entry, idx) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = entry.label;
+          b.onclick = () => selectIndex(idx);
+          pills.appendChild(b);
+        });
+        ta.addEventListener("input", updateCount);
+
+        wrap.append(head, pills);
+        if (warningText) {
+          const w = document.createElement("div");
+          w.className = "patch-warn";
+          w.textContent = warningText;
+          wrap.appendChild(w);
+        }
+        wrap.appendChild(ta);
+        slot.appendChild(wrap);
+        selectIndex(selectedIdx);
+
+        const confirmBtn = document.createElement("button");
+        confirmBtn.className = "primary";
+        confirmBtn.textContent = "수정 확정";
+        confirmBtn.onclick = async () => {
+          confirmBtn.disabled = true;
+          try {
+            await onConfirm(ta.value, entries[selectedIdx]?.label || "");
+          } finally {
+            confirmBtn.disabled = false;
+          }
+        };
+        const actions = box.querySelector(".actions");
+        actions.prepend(confirmBtn);
+        box.scrollTop = box.scrollHeight;
+        return { getText: () => ta.value, getLabel: () => entries[selectedIdx]?.label || "", confirmBtn };
       },
       waitForManualStart(index, label, verify) {
         return new Promise((resolve) => {
@@ -2714,6 +2794,179 @@
     ui.log("사전 점검 완료: 선택한 항목만 정해진 순서로 처리하며, 선택하지 않은 영역은 열거나 삭제하지 않습니다.", "ok");
   }
 
+  // ------------------------------------------------------- 수정 확정 · 패치노트 입력
+  function parseRawStoryMeta(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    let isAdult = null;
+    if (typeof raw.isAdult === "boolean") isAdult = raw.isAdult;
+    else if (typeof raw.adult === "boolean") isAdult = raw.adult;
+    else if (typeof raw.isSafety === "boolean") isAdult = !raw.isSafety;
+    else if (typeof raw.isSafe === "boolean") isAdult = !raw.isSafe;
+    return { name: String(raw.name || ""), isAdult, id: String(raw._id || raw.storyId || raw.sourceId || "") };
+  }
+
+  async function readStoryMeta() {
+    const storyId = new URLSearchParams(location.search).get("storyId") || "";
+    try {
+      const nextScript = document.getElementById("__NEXT_DATA__");
+      if (nextScript?.textContent) {
+        const raw = JSON.parse(nextScript.textContent)?.props?.pageProps?.initialSavedRawDataInEditMode;
+        const meta = parseRawStoryMeta(raw);
+        if (meta && (!storyId || !meta.id || meta.id === storyId)) return meta;
+      }
+    } catch (_) {}
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4000);
+      const res = await fetch(location.pathname + location.search, { credentials: "include", cache: "no-store", signal: ctrl.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        const html = await res.text();
+        const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+        if (m) {
+          const raw = JSON.parse(m[1])?.props?.pageProps?.initialSavedRawDataInEditMode;
+          const meta = parseRawStoryMeta(raw);
+          if (meta) return meta;
+        }
+      }
+    } catch (_) {}
+    return { name: "", isAdult: null, id: storyId };
+  }
+
+  function exactVisibleButton(root, text) {
+    return all("button", root).find((b) => visible(b) && !b.disabled && norm(b.textContent) === text) || null;
+  }
+
+  function findTopSaveButton() {
+    const draft = exactVisibleButton(document, "임시저장");
+    let p = draft?.parentElement;
+    for (let i = 0; p && i < 5; i++, p = p.parentElement) {
+      const b = exactVisibleButton(p, "수정");
+      if (b) return b;
+    }
+    const nearTop = all("button", document)
+      .filter((b) => visible(b) && !b.disabled && norm(b.textContent) === "수정" && b.getBoundingClientRect().top < 160);
+    return nearTop[0] || exactVisibleButton(document, "수정") || null;
+  }
+
+  function visibleDialogs() {
+    return all("[role='dialog'],[role='alertdialog']", document).filter(visible);
+  }
+
+  async function resolvePatchContext(parsedPatch, fileSources = {}) {
+    const otherSources = Object.entries(fileSources || {})
+      .filter(([kind]) => kind !== "patchnote")
+      .map(([, src]) => src);
+    const fileHint = P.inferHintFromNames(otherSources);
+    const meta = await readStoryMeta();
+    const pageRating = meta.isAdult === true ? "US" : meta.isAdult === false ? "S" : null;
+    const rating = pageRating || fileHint.rating || null;
+    const pick = P.pickPatchNote(parsedPatch, {
+      rating,
+      audience: fileHint.audience,
+      storyName: meta.name,
+    });
+    const warns = [];
+    if (pageRating && fileHint.rating && pageRating !== fileHint.rating) {
+      warns.push(`파일명(${fileHint.rating})과 현재 작품(${pageRating === "US" ? "언세이프티" : "세이프티"})이 달라요. 구역을 확인해 주세요.`);
+    } else if (pick.ambiguous) {
+      warns.push("해당하는 구역이 여러 개예요. 위 버튼에서 맞는 구역을 고른 뒤 수정 확정을 눌러 주세요.");
+    } else if (!rating && (parsedPatch?.entries?.length || 0) > 1) {
+      warns.push("세이프티/언세이프티를 자동으로 판별하지 못했어요. 위 버튼에서 구역을 확인해 주세요.");
+    }
+    return { pick, meta, rating, fileHint, warningText: warns.join(" ") };
+  }
+
+  async function applyConfirmWithPatchNote(rawNoteText, label, ui) {
+    abortRequested = false;
+    currentStage = "수정 확정 · 패치노트 입력";
+    let noteText = String(rawNoteText ?? "").trim();
+    if (!noteText) throw new Error("입력할 패치노트 내용이 비어 있습니다.");
+    if (noteText.length > 300) {
+      ui.log(`패치노트가 300자를 넘어 앞 300자만 입력합니다. (${noteText.length}자 → 300자)`, "warn");
+      noteText = noteText.slice(0, 300);
+    }
+
+    const alreadyUpdateDialog = visibleDialogs().find((d) => (d.textContent || "").includes("업데이트 확인"));
+    if (!alreadyUpdateDialog) {
+      const saveBtn = await waitFor(findTopSaveButton, 6000, 150);
+      if (!saveBtn) throw new Error("상단 ‘수정’ 버튼을 찾지 못했습니다. 스토리 수정 화면인지 확인해 주세요.");
+      ui.log(`상단 ‘수정’ 버튼 클릭${label ? ` (${label})` : ""}…`);
+      saveBtn.click();
+    }
+
+    const deadline = Date.now() + 20000;
+    while (Date.now() < deadline) {
+      const dialog = visibleDialogs()[0];
+      if (dialog) {
+        const text = dialog.textContent || "";
+        if (text.includes("업데이트 확인")) {
+          const noteBox = await waitFor(() => dialog.querySelector("textarea"), 3000, 100);
+          if (!noteBox) throw new Error("‘업데이트 확인’ 창에서 패치노트 입력칸을 찾지 못했습니다.");
+          noteBox.focus();
+          nativeSetValue(noteBox, noteText);
+          await sleep(150);
+          if (readValue(noteBox) !== noteText) {
+            noteBox.focus();
+            nativeSetValue(noteBox, noteText);
+            await sleep(150);
+          }
+          if (readValue(noteBox) !== noteText) {
+            throw new Error(`패치노트 입력에 실패했습니다. (현재 ${readValue(noteBox).length}자 / 목표 ${noteText.length}자)`);
+          }
+          ui.log(`패치노트를 입력했습니다 (${noteText.length}자). 내용을 확인한 뒤 [등록]을 직접 눌러 주세요.`, "ok");
+          return true;
+        }
+        if (text.includes("공개 방식 설정")) {
+          const okBtn = exactVisibleButton(dialog, "확인");
+          if (!okBtn) throw new Error("‘공개 방식 설정’ 창의 [확인] 버튼을 찾지 못했습니다.");
+          ui.log("‘공개 방식 설정’ 창에서 [확인]을 눌렀습니다.");
+          okBtn.click();
+          await waitFor(() => !visible(dialog), 5000, 100);
+          continue;
+        }
+        const headText = norm(text).slice(0, 60);
+        throw new Error(`직접 확인이 필요한 창이 떴습니다: “${headText}”`);
+      }
+      await sleep(200);
+    }
+    throw new Error("‘업데이트 확인’ 창이 열리지 않았습니다. 필수 입력 항목이 비어 있거나 변경 사항이 없는지 확인해 주세요.");
+  }
+
+  async function runConfirmPatchOnly(payload) {
+    abortRequested = false;
+    const ui = overlay();
+    ui.box.querySelector("h3").textContent = "크랙 툴박스 · 수정 확정";
+    try {
+      const parsedPatch = P.parsePatchNoteDetailed(payload.patchNoteText || "");
+      if (!parsedPatch.entries.length) throw new Error(parsedPatch.notes[0] || "패치노트 내용을 인식하지 못했습니다.");
+      const ctx = await resolvePatchContext(parsedPatch, payload.fileSources || {});
+      ui.done(
+        ctx.warningText
+          ? "구역을 확인한 뒤 [수정 확정]을 눌러 주세요."
+          : `감지된 구역: ${ctx.pick.entry?.label || "전체"}`,
+        ctx.warningText ? "warn" : "ok"
+      );
+      const mounted = ui.mountPatchNote(parsedPatch, ctx.pick, ctx.warningText, async (text, label) => {
+        try {
+          await applyConfirmWithPatchNote(text, label, ui);
+        } catch (err) {
+          ui.log(`오류: ${err.message}`, "err");
+        }
+      });
+      if (mounted && !ctx.warningText) {
+        try {
+          await applyConfirmWithPatchNote(mounted.getText(), mounted.getLabel(), ui);
+        } catch (err) {
+          ui.log(`오류: ${err.message}`, "err");
+        }
+      }
+    } catch (error) {
+      ui.log(`오류: ${error.message}`, "err");
+      ui.done("수정 확정을 진행하지 못했습니다.", "warn", true);
+    }
+  }
+
   async function run(payload) {
     abortRequested = false;
     injectBridge();
@@ -2725,15 +2978,17 @@
       const { parsed, selected, errors, warnings, reports } = P.validate(payload.files);
       if (errors.length) throw new Error(errors.join("\n"));
       (warnings || []).forEach((line) => ui.log(line, "warn"));
+      const fillSelected = selected.filter((kind) => kind !== "patchnote");
+      if (!fillSelected.length) throw new Error("자동 입력할 TXT 항목이 없습니다.");
       if (parsed.media && (!payload.image?.dataUrl || !payload.image?.name)) {
         throw new Error("media TXT를 처리하려면 미디어용 플레이스홀더 이미지를 선택해야 합니다.");
       }
 
-      const countText = selected.map((kind) => {
+      const countText = fillSelected.map((kind) => {
         if (kind === "main") return "main 1";
         return `${kind} ${parsed[kind].length}/${reports?.[kind]?.expected ?? "?"}`;
       }).join(" · ");
-      ui.log(`선택한 TXT 확인: ${countText}`, "ok");
+      ui.log(`선택한 TXT 확인: ${countText}${parsed.patchnote ? " (+ 패치노트)" : ""}`, "ok");
       if (parsed.media) ui.log(`미디어 이미지: ${payload.image.name} · ${parsed.media.length}개에 재사용`, "ok");
       await preflight(ui);
 
@@ -2746,7 +3001,22 @@
       if (parsed.shortcut !== null) await fillShortcuts(parsed.shortcut, ui);
 
       currentStage = "완료";
-      ui.done(`선택한 항목(${selected.join(", ")})의 입력과 화면 값 검증이 끝났습니다. 선택하지 않은 영역은 건드리지 않았습니다. 상단 ‘수정’은 자동으로 누르지 않았습니다.`, "ok");
+      ui.done(
+        parsed.patchnote
+          ? `선택한 항목(${fillSelected.join(", ")})의 입력과 검증이 끝났습니다. 아래 패치노트를 확인한 뒤 [수정 확정]을 누르면 [수정]을 누르고 패치노트를 붙여넣어요.`
+          : `선택한 항목(${fillSelected.join(", ")})의 입력과 화면 값 검증이 끝났습니다. 선택하지 않은 영역은 건드리지 않았습니다. 상단 ‘수정’은 자동으로 누르지 않았습니다.`,
+        "ok"
+      );
+      if (parsed.patchnote) {
+        const ctx = await resolvePatchContext(parsed.patchnote, payload.fileSources || {});
+        ui.mountPatchNote(parsed.patchnote, ctx.pick, ctx.warningText, async (text, label) => {
+          try {
+            await applyConfirmWithPatchNote(text, label, ui);
+          } catch (err) {
+            ui.log(`오류: ${err.message}`, "err");
+          }
+        });
+      }
     } catch (error) {
       console.error("[크랙 툴박스 · TXT 자동 입력]", currentStage, error);
       ui.log(`중단 위치: ${currentStage}`, "err");
@@ -2759,15 +3029,22 @@
 
   if (globalThis.chrome?.runtime?.onMessage) {
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-      if (message?.type !== "CRACK_TXT_AUTOFILL_RUN_V47") return;
-      sendResponse({ ok: true });
-      run(message.payload);
-      return true;
+      if (message?.type === "CRACK_TXT_AUTOFILL_RUN_V47") {
+        sendResponse({ ok: true });
+        run(message.payload);
+        return true;
+      }
+      if (message?.type === "CRACK_TXT_CONFIRM_PATCH_V1") {
+        sendResponse({ ok: true });
+        runConfirmPatchOnly(message.payload);
+        return true;
+      }
     });
   }
 
   globalThis.__CRACK_TXT_AUTOFILL_V47_TEST__ = {
     run,
-    helpers: { recommendationFields, recommendationAddButton, ensureAdvancedOpen, fillRecommendations, fillStartExtras, readTotalCount, startPageVerticalBounds, exactNativeStartPillButtons, exactStartPillRows, startRowButtons, startPills, startPillLabel, startPillPanelMatches, activeStartPillIndex, openStartPill, ensureThreeStartTabs, currentStartFields, shortcutCardRoots, shortcutCount, shortcutDeleteButtonFromCard, clearExistingShortcuts, cardRootsByLabels, promptTemplateControl, interactiveOptionForText, selectCustomPromptTemplate, storyMainField, fillStoryMain, fillStart },
+    runConfirmPatchOnly,
+    helpers: { recommendationFields, recommendationAddButton, ensureAdvancedOpen, fillRecommendations, fillStartExtras, readTotalCount, startPageVerticalBounds, exactNativeStartPillButtons, exactStartPillRows, startRowButtons, startPills, startPillLabel, startPillPanelMatches, activeStartPillIndex, openStartPill, ensureThreeStartTabs, currentStartFields, shortcutCardRoots, shortcutCount, shortcutDeleteButtonFromCard, clearExistingShortcuts, cardRootsByLabels, promptTemplateControl, interactiveOptionForText, selectCustomPromptTemplate, storyMainField, fillStoryMain, fillStart, findTopSaveButton, applyConfirmWithPatchNote, resolvePatchContext },
   };
 })();

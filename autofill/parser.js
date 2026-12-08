@@ -4,7 +4,7 @@
     .replace(/\r\n?/g, "\n")
     .trim();
 
-  const EXPECTED = { main: 1, start: 3, media: 50, keyword: 20, shortcut: 20, guide: 3, recs: 3 };
+  const EXPECTED = { main: 1, start: 3, media: 50, keyword: 20, shortcut: 20, guide: 3, recs: 3, patchnote: 2 };
 
   // ---------------------------------------------------------------- 공통 유틸
 
@@ -442,6 +442,114 @@
     return parseShortcutsDetailed(text).items;
   }
 
+  // ------------------------------------------------------------- 패치노트 파서
+  // "## 세이프티 (S)" / "## 언세이프티 (US)" 또는 "## 여성향 세이프티 (S)" 등 구역별 본문(1. 2. 3. …)을 읽습니다.
+  function classifyPatchLabel(label) {
+    const t = String(label ?? "").normalize("NFKC").trim();
+    let rating = "any";
+    if (/언\s*세\s*이\s*프\s*티|\(\s*us\s*\)|(?:^|[\s_\-/(])us(?:$|[\s_\-/)])|성인/i.test(t)) rating = "US";
+    else if (/세\s*이\s*프\s*티|\(\s*s\s*\)|(?:^|[\s_\-/(])s(?:$|[\s_\-/)])|전체/i.test(t)) rating = "S";
+    let audience = "any";
+    if (/여성향/.test(t)) audience = "female";
+    else if (/남성향/.test(t)) audience = "male";
+    return { rating, audience };
+  }
+
+  function parsePatchNoteDetailed(text) {
+    const source = clean(text);
+    const notes = [];
+    if (!source) return { title: "", titleNames: [], entries: [], notes: ["패치노트 파일이 비어 있습니다."] };
+
+    const titleMatch = source.match(/^[ \t]*#(?!#)[ \t]*(.+?)[ \t]*$/m);
+    const title = titleMatch ? titleMatch[1].trim() : "";
+    const afterDash = title.includes("—") ? title.split("—").slice(1).join("—") : title.includes("-") ? title.split("-").slice(1).join("-") : "";
+    const titleNames = afterDash
+      .replace(/[（(][^()（）]*[)）]/g, " ")
+      .split(/[·・,/]/)
+      .map((s) => tightName(s))
+      .filter(Boolean);
+
+    const h2 = /^[ \t]*##(?!#)[ \t]*(.+?)[ \t]*#*[ \t]*$/gm;
+    const h3 = /^[ \t]*###(?!#)[ \t]*(.+?)[ \t]*#*[ \t]*$/gm;
+    let marks = [...source.matchAll(h2)];
+    if (!marks.length) marks = [...source.matchAll(h3)];
+
+    const entries = [];
+    if (marks.length) {
+      marks.forEach((mark, i) => {
+        const from = mark.index + mark[0].length;
+        const to = i + 1 < marks.length ? marks[i + 1].index : source.length;
+        const label = tightName(mark[1]);
+        const body = source.slice(from, to).replace(/^\n+|\s+$/g, "");
+        if (!body) return;
+        const { rating, audience } = classifyPatchLabel(label);
+        entries.push({ label, rating, audience, body });
+      });
+    } else {
+      const stripped = source.replace(/^[ \t]*#(?!#)[^\n]*\n?/, "").trim();
+      if (stripped) entries.push({ label: "전체", rating: "any", audience: "any", body: stripped });
+    }
+
+    if (!entries.length) notes.push("패치노트 본문을 찾지 못했습니다. `## 세이프티 (S)` / `## 언세이프티 (US)` 형식을 확인해 주세요.");
+    return { title, titleNames, entries, notes };
+  }
+
+  function inferHintFromNames(names = []) {
+    let rating = null;
+    let audience = null;
+    for (const raw of names || []) {
+      const name = String(raw ?? "").normalize("NFKC").trim();
+      if (!name) continue;
+      if (!rating) {
+        if (/^(?:us)[\s_\-]|[\s_\-(]us[\s_\-.)]|언세이프티/i.test(name)) rating = "US";
+        else if (/^(?:s)[\s_\-]|[\s_\-(]s[\s_\-.)]|세이프티/i.test(name)) rating = "S";
+      }
+      if (!audience) {
+        if (/여성향/.test(name)) audience = "female";
+        else if (/남성향/.test(name)) audience = "male";
+      }
+    }
+    return { rating, audience };
+  }
+
+  function inferAudienceFromStoryName(storyName, titleNames = []) {
+    if (!storyName || titleNames.length < 2) return null;
+    const foldedStory = foldName(storyName);
+    const exactIndex = titleNames.findIndex((n) => tightName(n) === tightName(storyName));
+    if (exactIndex === 0) return "female";
+    if (exactIndex === 1) return "male";
+    const foldedIndex = titleNames.findIndex((n) => foldName(n) === foldedStory);
+    if (foldedIndex === 0) return "female";
+    if (foldedIndex === 1) return "male";
+    return null;
+  }
+
+  function pickPatchNote(parsed, { rating = null, audience = null, label = null, storyName = "" } = {}) {
+    const entries = parsed?.entries || [];
+    if (!entries.length) return { entry: null, index: -1, ambiguous: false, candidates: [] };
+    if (label) {
+      const idx = entries.findIndex((e) => e.label === label);
+      if (idx >= 0) return { entry: entries[idx], index: idx, ambiguous: false, candidates: [entries[idx]] };
+    }
+    const resolvedAudience = audience || inferAudienceFromStoryName(storyName, parsed?.titleNames || []);
+    let pool = entries;
+    if (rating) {
+      const byRating = pool.filter((e) => e.rating === rating);
+      if (byRating.length) pool = byRating;
+      else {
+        const anyRating = pool.filter((e) => e.rating === "any");
+        if (anyRating.length) pool = anyRating;
+      }
+    }
+    if (resolvedAudience && pool.length > 1) {
+      const byAudience = pool.filter((e) => e.audience === resolvedAudience);
+      if (byAudience.length) pool = byAudience;
+    }
+    const chosen = pool[0] || entries[0];
+    const index = entries.indexOf(chosen);
+    return { entry: chosen, index, ambiguous: pool.length > 1, candidates: pool };
+  }
+
   // ------------------------------------------------------------------ 검증
 
   function inspect(kind, text) {
@@ -473,16 +581,20 @@
       const { items, notes } = parseRecsDetailed(text);
       return { count: items.length, expected: EXPECTED.recs, notes, items };
     }
+    if (kind === "patchnote") {
+      const parsed = parsePatchNoteDetailed(text);
+      return { count: parsed.entries.length, expected: parsed.entries.length || EXPECTED.patchnote, notes: parsed.notes, items: parsed };
+    }
     return { count: 0, expected: 0, notes: [], items: null };
   }
 
   function validate(files = {}) {
     const has = (kind) => Object.prototype.hasOwnProperty.call(files, kind);
-    const kinds = ["main", "start", "guide", "recs", "media", "keyword", "shortcut"];
+    const kinds = ["main", "start", "guide", "recs", "media", "keyword", "shortcut", "patchnote"];
     const selected = kinds.filter(has);
 
     const reports = {};
-    const parsed = { main: null, start: null, guide: null, recs: null, media: null, keyword: null, shortcut: null };
+    const parsed = { main: null, start: null, guide: null, recs: null, media: null, keyword: null, shortcut: null, patchnote: null };
     for (const kind of selected) {
       reports[kind] = inspect(kind, files[kind]);
       parsed[kind] = reports[kind].items;
@@ -500,6 +612,14 @@
       const tail = notes.length ? `\n  · ${notes.join("\n  · ")}` : "";
       if (kind === "main") {
         if (!count) fail("main", `main TXT가 비어 있습니다.${tail}`, "내용이 비어 있어.");
+        continue;
+      }
+      if (kind === "patchnote") {
+        if (!count) fail("patchnote", `패치노트 내용을 인식하지 못했습니다.${tail}`);
+        else {
+          const over = (parsed.patchnote?.entries || []).filter((e) => e.body.length > 300);
+          if (over.length) warnings.push(`패치노트 300자 초과 구역: ${over.map((e) => `${e.label}(${e.body.length}자)`).join(", ")} (크랙 제한은 300자)`);
+        }
         continue;
       }
       if (!count) fail(kind, `${kind}에서 항목을 하나도 인식하지 못했습니다.${tail}`, `형식을 하나도 인식하지 못했어. 규칙의 형식 그대로 다시 써 줘.`);
@@ -665,6 +785,7 @@
     if (collectStartSections(source).some((item) => item.key === "prologue" || item.key === "situation")) return "start";
     if (lines.filter((line) => /^[ \t]*[*＊]{4,}[ \t]*$/.test(line)).length >= 2) return "shortcut";
     if (lines.filter((line) => KEYWORD_LINE.test(stripBold(line))).length >= 2) return "keyword";
+    if (/^[ \t]*##[ \t]*.*(?:세이프티|언세이프티|\(\s*u?s\s*\))/im.test(source) || /^[ \t]*#.*패치\s*노트/im.test(source)) return "patchnote";
     return null;
   }
 
@@ -680,6 +801,10 @@
     parseShortcutsDetailed,
     parseGuideDetailed,
     parseRecsDetailed,
+    parsePatchNoteDetailed,
+    pickPatchNote,
+    inferHintFromNames,
+    inferAudienceFromStoryName,
     alignExtras,
     validate,
     splitCombined,

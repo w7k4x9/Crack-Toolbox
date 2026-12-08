@@ -38,7 +38,7 @@
   }
   // Radix 메뉴는 pointerdown 으로 열린다
   function realClick(el) {
-    el.scrollIntoView({ block: 'center' });
+    try { el.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (_) { el.scrollIntoView({ block: 'center' }); }
     const o = { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' };
     el.dispatchEvent(new PointerEvent('pointerdown', o));
     el.dispatchEvent(new MouseEvent('mousedown', o));
@@ -46,6 +46,17 @@
     el.dispatchEvent(new MouseEvent('mouseup', o));
     el.dispatchEvent(new MouseEvent('click', o));
   }
+  async function safeClick(el) {
+    try { el.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (_) { el.scrollIntoView({ block: 'center' }); }
+    await new Promise((r) => requestAnimationFrame(() => r()));
+    const o = { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' };
+    el.dispatchEvent(new PointerEvent('pointerdown', o));
+    el.dispatchEvent(new MouseEvent('mousedown', o));
+    el.dispatchEvent(new PointerEvent('pointerup', o));
+    el.dispatchEvent(new MouseEvent('mouseup', o));
+    el.dispatchEvent(new MouseEvent('click', o));
+  }
+  const isVisible = (el) => !!(el && el.isConnected && el.getClientRects().length && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden');
   // React 가 관리하는 textarea 에 값 넣기
   function setReactValue(ta, value) {
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
@@ -143,7 +154,7 @@
   const replyItems = (block) => [...block.querySelectorAll('div.pl-9')].filter((el) => bodyOf(el) && el.querySelector('button[aria-label="댓글 옵션 더보기"]'));
   const readReply = (item) => ({ author: authorOf(item), text: bodyOf(item).textContent });
   const findTextarea = (block) => block.querySelector('textarea');
-  const findSubmit = (block) => [...block.querySelectorAll('button')].find((b) => b.innerText.trim() === '등록');
+  const findSubmit = (block) => [...block.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === '등록');
 
   function headerBlocks() {
     const out = [];
@@ -156,47 +167,84 @@
 
   // 답글 버튼의 "답글 N개" = 실제 대댓글 수 (화면에는 10개까지만 보이고 나머지는 [더보기])
   const replyCount = (block) => Number(((replyBtnOf(block)?.getAttribute('aria-label') || '').match(/\d+/) || [0])[0]);
-  const moreBtnOf = (block) => [...block.querySelectorAll('button')].find((b) => b.innerText.trim() === '더보기' && !b.closest('span.whitespace-pre-line'));
+  function moreBtnOf(block, skip = null) {
+    const replyBtn = replyBtnOf(block);
+    return [...block.querySelectorAll('button')].find((b) => {
+      if (skip && skip.has(b)) return false;
+      if (!isVisible(b) || b.disabled) return false;
+      const t = (b.textContent || '').trim();
+      if (!/^(?:답글\s*)?(?:\d+\s*개\s*)?더보기$/.test(t)) return false;
+      if (b.closest('span.whitespace-pre-line')) return false;
+      // 개별 대댓글 본문의 텍스트 펼치기 [더보기]는 제외 (페이지네이션 버튼만 클릭)
+      const inReply = b.closest('div.pl-9');
+      if (inReply && inReply.querySelector('button[aria-label="댓글 옵션 더보기"]')) return false;
+      // 원댓글 본문의 텍스트 펼치기 [더보기](답글 버튼보다 위)도 제외
+      if (replyBtn && !(replyBtn.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+      return true;
+    }) || null;
+  }
 
   async function expandAll(block) {
-    for (let i = 0; i < 20; i++) {
-      const more = moreBtnOf(block);
+    const expectedTotal = replyCount(block);
+    const tried = new WeakSet();
+    let stalls = 0;
+    for (let i = 0; i < 30; i++) {
+      if (expectedTotal > 0 && replyItems(block).length >= expectedTotal) break;
+      const more = moreBtnOf(block, tried);
       if (!more) break;
       const n = replyItems(block).length;
-      realClick(more);
-      await waitFor(() => replyItems(block).length > n || !moreBtnOf(block), 5000);
-      await sleep(250);
+      await safeClick(more);
+      const changed = await waitFor(() => replyItems(block).length > n || !more.isConnected || !isVisible(more), 4000);
+      if (!changed || replyItems(block).length <= n) {
+        tried.add(more);
+        stalls++;
+        if (stalls >= 2) break;
+      } else {
+        stalls = 0;
+      }
+      await sleep(220);
     }
   }
 
   async function ensureExpanded(block) {
     const btn = replyBtnOf(block);
-    if (btn.getAttribute('aria-expanded') !== 'true') {
-      realClick(btn);
-      await waitFor(() => findTextarea(block));
-      await waitFor(() => replyItems(block).length >= Math.min(replyCount(block), 10), 4000);
-      await sleep(300);
+    if (!btn) throw new Error('답글 버튼을 찾지 못했어요.');
+    const isOpen = () => btn.getAttribute('aria-expanded') === 'true' || !!findTextarea(block);
+    if (!isOpen()) {
+      await safeClick(btn);
+      let opened = await waitFor(isOpen, 6000);
+      if (!opened) {
+        btn.click();
+        opened = await waitFor(isOpen, 6000);
+      }
+      if (!opened) throw new Error('답글 목록을 열지 못했어요.');
+      const expected = Math.min(replyCount(block), 10);
+      if (expected > 0) {
+        await waitFor(() => block.querySelectorAll('div.pl-9').length >= expected, 4000);
+      }
+      await sleep(250);
     }
     await expandAll(block);
   }
 
   // ───────── 삭제 / 등록 ─────────
   async function deleteReply(block, item) {
-    const text = bodyOf(item).textContent;
     const before = replyItems(block).length, beforeN = replyCount(block);
-    realClick(item.querySelector('button[aria-label="댓글 옵션 더보기"]'));
-    const del = await waitFor(() => [...document.querySelectorAll('[role="menuitem"]')].find((e) => e.textContent.trim() === '삭제하기'), 4000);
+    const optBtn = item.querySelector('button[aria-label="댓글 옵션 더보기"]');
+    if (!optBtn) throw new Error('대댓글 옵션 버튼(⋯)을 찾지 못했어요.');
+    await safeClick(optBtn);
+    const del = await waitFor(() => [...document.querySelectorAll('[role="menuitem"]')].find((e) => (e.textContent || '').trim() === '삭제하기'), 5000);
     if (!del) {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       throw new Error('삭제하기 메뉴가 없어요. 내 대댓글이 아니거나 다른 계정으로 로그인돼 있어요.');
     }
-    realClick(del);
+    await safeClick(del);
     const ok = await waitFor(() => {
       const dlg = [...document.querySelectorAll('[role="alertdialog"],[role="dialog"]')].pop();
       if (!dlg) return null;
-      return [...dlg.querySelectorAll('button')].reverse().find((b) => /^(삭제|삭제하기|확인|네)$/.test(b.innerText.trim()));
+      return [...dlg.querySelectorAll('button')].reverse().find((b) => /^(삭제|삭제하기|확인|네)$/.test((b.textContent || '').trim()));
     }, 3000);
-    if (ok) realClick(ok);
+    if (ok) await safeClick(ok);
     const gone = await waitFor(() => replyCount(block) < beforeN || !item.isConnected || replyItems(block).length < before);
     if (!gone) throw new Error('삭제가 반영되지 않았어요.');
   }
@@ -209,7 +257,7 @@
     setReactValue(ta, text);
     const btn = await waitFor(() => { const b = findSubmit(block); return b && !b.disabled ? b : null; }, 4000);
     if (!btn) throw new Error('등록 버튼이 켜지지 않았어요.');
-    realClick(btn);
+    await safeClick(btn);
     // "답글 N개" 숫자가 늘면 등록된 것 (10개 넘으면 새 글이 [더보기] 뒤에 숨어서 목록만 보면 안 됨)
     const ok = await waitFor(() => replyCount(block) > beforeN, 15000);
     if (!ok) {
@@ -225,7 +273,7 @@
     const ta = [...document.querySelectorAll('textarea')].find((t) => !t.closest('div.border-b') && !t.closest('#crack-reply-rewriter'));
     if (!ta) return null;
     let c = ta, btn = null;
-    for (let i = 0; i < 6 && c && !btn; i++) { c = c.parentElement; btn = c && [...c.querySelectorAll('button')].find((b) => b.innerText.trim() === '등록'); }
+    for (let i = 0; i < 6 && c && !btn; i++) { c = c.parentElement; btn = c && [...c.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === '등록'); }
     return btn ? { ta, btn } : null;
   }
   const blockByTitle = (title) => headerBlocks().find((b) => norm(titleOf(b)) === norm(title));
@@ -236,7 +284,7 @@
     setReactValue(c.ta, text);
     const btn = await waitFor(() => { const x = topComposer(); return x && !x.btn.disabled ? x.btn : null; }, 4000);
     if (!btn) throw new Error('댓글 등록 버튼이 켜지지 않았어요.');
-    realClick(btn);
+    await safeClick(btn);
     const block = await waitFor(() => blockByTitle(title));
     if (!block) throw new Error('새 댓글이 화면에 나타나지 않았어요.');
     await sleep(500);
@@ -247,7 +295,8 @@
   let loadedSet = null; // { name, blocks: [{title, header, replies}] }
   let host = null, root = null;
   let running = false, stopAsked = false;
-  const closePanel = () => { if (running) return; host?.remove(); host = null; root = null; };
+  let loading = false, loadCancel = null, suppressDecorate = false;
+  const closePanel = () => { if (running || loading) return; host?.remove(); host = null; root = null; };
 
   // ───────── 패널 (버전 설정 창과 같은 모양) ─────────
   const CSS = `
@@ -475,6 +524,9 @@
             else { step('머릿말 댓글 쓰는 중'); p.block = await postTopComment(p.header, p.title); await jitter(1200, 2000); }
             tick();
             p.author = authorOf(p.block);
+          } else if (!p.block || !p.block.isConnected) {
+            p.block = blockByTitle(p.title);
+            if (!p.block) throw new Error(`댓글을 화면에서 다시 찾지 못했어요: ${p.title}`);
           }
           step('답글 여는 중');
           await ensureExpanded(p.block);
@@ -511,6 +563,31 @@
     render();
   }
 
+  // 준비 중 / 오류 표시용 패널 (댓글이 많을 때 화면이 얼어 보이지 않게)
+  function paintStatusPanel({ title = '대댓글 바꾸기', sub = '', msg = '', isError = false, canUseNow = false, onUseNow = null, onCancel = null, onRetry = null }) {
+    const r = mount();
+    r.innerHTML = `<style>${CSS}</style>
+      <div class="card">
+        <div class="hd"><b>${esc(title)}</b><button class="icon" data-min title="접기">–</button>${!loading && !running ? '<button class="icon" data-x title="닫기">✕</button>' : ''}</div>
+        ${sub ? `<div class="sub">${esc(sub)}</div>` : ''}
+        <div class="foot" style="border-top:0">
+          <div class="msg ${isError ? 'bad' : ''}">${esc(msg)}</div>
+          <div class="btns">
+            ${canUseNow ? '<button class="btn" data-use-now>지금까지 찾은 것으로 열기</button>' : ''}
+            ${onCancel ? '<button class="btn gray" data-cancel>취소</button>' : ''}
+            ${onRetry ? '<button class="btn" data-retry>다시 시도</button>' : ''}
+            ${!loading && !running && !onCancel ? '<button class="btn gray" data-close>닫기</button>' : ''}
+          </div>
+        </div>
+      </div>`;
+    r.querySelector('[data-min]')?.addEventListener('click', () => r.querySelector('.card').classList.toggle('mini'));
+    r.querySelector('[data-x]')?.addEventListener('click', closePanel);
+    r.querySelector('[data-close]')?.addEventListener('click', closePanel);
+    if (onUseNow) r.querySelector('[data-use-now]')?.addEventListener('click', onUseNow);
+    if (onCancel) r.querySelector('[data-cancel]')?.addEventListener('click', onCancel);
+    if (onRetry) r.querySelector('[data-retry]')?.addEventListener('click', onRetry);
+  }
+
   async function snapshot(block, newReplies, source) {
     await ensureExpanded(block);
     const author = authorOf(block);
@@ -524,65 +601,235 @@
     return loadedSet.blocks.find((b) => norm(b.title) === k) || null;
   }
 
-  // 댓글은 아래로 내려야 더 불러와진다. 끝까지 내려서 다 불러온 뒤 원래 자리로.
+  // 댓글은 아래로 내려야 더 불러와진다.
+  // - 세트의 모든 머릿말 댓글을 찾으면 즉시 조기 종료
+  // - 댓글이 수백~수천 개여도 끝까지 내려가고, 멈칫하면 위로 살짝 올렸다 다시 내려 옵저버를 재자극
   function scrollerOf(el) {
-    let sc = el;
-    while (sc && sc !== document.body) {
-      if (sc.scrollHeight > sc.clientHeight + 10 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY)) return sc;
+    let sc = el?.parentElement;
+    while (sc && sc !== document.body && sc !== document.documentElement) {
+      const oy = getComputedStyle(sc).overflowY;
+      if (/(auto|scroll|overlay)/.test(oy) && sc.clientHeight >= 250 && sc.scrollHeight > sc.clientHeight + 20) return sc;
       sc = sc.parentElement;
     }
     return document.scrollingElement || document.documentElement;
   }
-  async function loadAllComments() {
+
+  function findTopLevelMoreBtn() {
+    return [...document.querySelectorAll('button')].find((b) => {
+      if (!isVisible(b) || b.disabled) return false;
+      if (b.closest('#crack-reply-rewriter') || b.closest('div.border-b') || b.closest('div.pl-9')) return false;
+      return /^(?:댓글\s*)?더보기$/.test((b.textContent || '').trim());
+    }) || null;
+  }
+
+  async function loadAllComments(wantedNormTitles = null, onProgress = null) {
     const first = document.querySelector('button[aria-label^="답글"]') || topComposer()?.ta;
-    if (!first) return;
+    if (!first) return { loaded: 0, matched: 0, aborted: false };
     const sc = scrollerOf(first);
-    const keep = sc.scrollTop;
-    let last = -1, same = 0;
-    for (let i = 0; i < 30 && same < 2; i++) {
-      sc.scrollTop = sc.scrollHeight;
-      await sleep(900);
-      const n = document.querySelectorAll('button[aria-label^="답글"]').length;
-      same = n === last ? same + 1 : 0;
-      last = n;
+    const isDoc = sc === document.scrollingElement || sc === document.documentElement || sc === document.body;
+    const keep = isDoc ? window.scrollY : sc.scrollTop;
+    const scrollToY = (y) => { if (isDoc) window.scrollTo(0, y); else sc.scrollTop = y; };
+    const countMatched = () => {
+      if (!wantedNormTitles || !wantedNormTitles.size) return 0;
+      const found = new Set(headerBlocks().map((b) => norm(titleOf(b))));
+      let c = 0;
+      for (const k of wantedNormTitles) if (found.has(k)) c++;
+      return c;
+    };
+
+    suppressDecorate = true;
+    try {
+      let last = document.querySelectorAll('button[aria-label^="답글"]').length;
+      let matched = countMatched();
+      if (onProgress) onProgress(last, matched);
+      if (wantedNormTitles && wantedNormTitles.size && matched >= wantedNormTitles.size) {
+        return { loaded: last, matched, aborted: false };
+      }
+
+      let same = 0;
+      for (let i = 0; i < 250 && same < 4 && !loadCancel; i++) {
+        const more = findTopLevelMoreBtn();
+        if (more) await safeClick(more);
+
+        const allBtns = document.querySelectorAll('button[aria-label^="답글"]');
+        const tail = allBtns[allBtns.length - 1];
+        if (tail) {
+          try { tail.scrollIntoView({ block: 'end', behavior: 'instant' }); } catch (_) { tail.scrollIntoView({ block: 'end' }); }
+        }
+        scrollToY(sc.scrollHeight);
+
+        // 새 댓글이 빨리 오면 200ms 단위로 즉시 다음 단계로 진행 (최대 1.4초 대기)
+        let n = last;
+        const deadline = Date.now() + 1400;
+        while (Date.now() < deadline && !loadCancel) {
+          await sleep(200);
+          n = document.querySelectorAll('button[aria-label^="답글"]').length;
+          if (n > last) break;
+        }
+        if (loadCancel) break;
+
+        matched = countMatched();
+        if (onProgress) onProgress(n, matched);
+        if (wantedNormTitles && wantedNormTitles.size && matched >= wantedNormTitles.size) break;
+
+        if (n === last) {
+          same++;
+          // 옵저버/무한스크롤이 멈칫했을 때 살짝 올렸다 다시 바닥으로 내려 재트리거
+          if (same < 4) {
+            const back = Math.max(0, sc.scrollHeight - Math.max(350, sc.clientHeight * 0.6));
+            scrollToY(back);
+            await sleep(180);
+            scrollToY(sc.scrollHeight);
+            await sleep(300);
+          }
+        } else {
+          same = 0;
+          last = n;
+        }
+      }
+      return { loaded: last, matched, aborted: loadCancel === 'abort' };
+    } finally {
+      suppressDecorate = false;
+      scrollToY(keep);
+      decorate();
     }
-    sc.scrollTop = keep;
   }
 
   // 세트 전체로 열기
   async function openWithSet() {
     if (!loadedSet) return { ok: false, error: '댓글 세트가 없어요.' };
-    await loadAllComments();
-    const blocks = headerBlocks();
-    if (!blocks.length && !topComposer()) return { ok: false, error: '이 화면에서 댓글을 못 찾았어요. 작품 화면에서 댓글이 보이게 한 뒤 다시 눌러 주세요.' };
-    const targets = [];
-    const matched = new Set();
-    for (const b of blocks) {
-      const e = setEntryFor(b);
-      if (!e || matched.has(e)) continue;
-      matched.add(e);
-      targets.push(await snapshot(b, e.replies, 'set'));
+    if (running) return { ok: false, error: '이미 대댓글을 바꾸는 중이에요.' };
+    if (loading) return { ok: true, started: true };
+    loading = true;
+    loadCancel = null;
+    const totalWanted = loadedSet.blocks.length;
+    const wantedNorms = new Set(loadedSet.blocks.map((b) => norm(b.title)));
+    const heading = `「${loadedSet.name}」`;
+    try {
+      paintStatusPanel({
+        title: '댓글 불러오는 중',
+        sub: heading,
+        msg: '댓글을 확인하고 있어요…',
+        canUseNow: true,
+        onUseNow: () => { loadCancel = 'now'; },
+        onCancel: () => { loadCancel = 'abort'; },
+      });
+
+      const scan = await loadAllComments(wantedNorms, (loaded, matched) => {
+        paintStatusPanel({
+          title: '댓글 불러오는 중',
+          sub: heading,
+          msg: `댓글 ${loaded.toLocaleString()}개 읽음 · 머릿말 ${matched}/${totalWanted}개 찾음`,
+          canUseNow: true,
+          onUseNow: () => { loadCancel = 'now'; },
+          onCancel: () => { loadCancel = 'abort'; },
+        });
+      });
+
+      if (scan.aborted) {
+        loading = false;
+        closePanel();
+        return { ok: false, error: '취소했어요.' };
+      }
+      loadCancel = null;
+
+      const blocks = headerBlocks();
+      if (!blocks.length && !topComposer()) {
+        loading = false;
+        paintStatusPanel({
+          title: '댓글을 못 찾았어요',
+          sub: heading,
+          msg: '이 화면에서 댓글을 못 찾았어요. 작품 화면에서 댓글이 보이게 한 뒤 다시 눌러 주세요.',
+          isError: true,
+          onRetry: () => openWithSet(),
+        });
+        return { ok: false, error: '이 화면에서 댓글을 못 찾았어요. 작품 화면에서 댓글이 보이게 한 뒤 다시 눌러 주세요.' };
+      }
+
+      const matchedPairs = [];
+      const matched = new Set();
+      for (const b of blocks) {
+        const e = setEntryFor(b);
+        if (!e || matched.has(e)) continue;
+        matched.add(e);
+        matchedPairs.push({ b, e });
+      }
+
+      const targets = [];
+      for (let i = 0; i < matchedPairs.length; i++) {
+        if (loadCancel === 'abort') {
+          loading = false;
+          closePanel();
+          return { ok: false, error: '취소했어요.' };
+        }
+        const { b, e } = matchedPairs[i];
+        paintStatusPanel({
+          title: '대댓글 읽는 중',
+          sub: heading,
+          msg: `(${i + 1}/${matchedPairs.length}) ${e.title}\n답글 목록을 펼치고 있어요…`,
+          onCancel: () => { loadCancel = 'abort'; },
+        });
+        targets.push(await snapshot(b, e.replies, 'set'));
+      }
+
+      const missingEntries = loadedSet.blocks.filter((e) => !matched.has(e));
+      const missing = missingEntries.map((e) => e.title);
+      const canCreate = !!topComposer();
+      for (const e of missingEntries) if (canCreate) targets.push({ block: null, create: true, title: e.title, header: e.header, author: '', oldReplies: [], newReplies: e.replies, source: 'set' });
+      // 파일 순서대로 보여 주기
+      const idx = (t) => loadedSet.blocks.findIndex((e) => norm(e.title) === norm(t.title));
+      targets.sort((a, b) => idx(a) - idx(b));
+      loading = false;
+      showPanel(targets, canCreate ? [] : missing, `「${loadedSet.name}」 · 있는 댓글 ${matched.size}개` + (missing.length ? ` · 새로 쓸 댓글 ${missing.length}개` : ''));
+      return { ok: true, matched: matched.size, total: loadedSet.blocks.length, missing, create: canCreate };
+    } catch (err) {
+      loading = false;
+      const msg = err?.message || String(err);
+      paintStatusPanel({
+        title: '준비 중 멈췄어요',
+        sub: heading,
+        msg,
+        isError: true,
+        onRetry: () => openWithSet(),
+      });
+      return { ok: false, error: msg };
+    } finally {
+      loading = false;
+      loadCancel = null;
     }
-    const missingEntries = loadedSet.blocks.filter((e) => !matched.has(e));
-    const missing = missingEntries.map((e) => e.title);
-    const canCreate = !!topComposer();
-    for (const e of missingEntries) if (canCreate) targets.push({ block: null, create: true, title: e.title, header: e.header, author: '', oldReplies: [], newReplies: e.replies, source: 'set' });
-    // 파일 순서대로 보여 주기
-    const idx = (t) => loadedSet.blocks.findIndex((e) => norm(e.title) === norm(t.title));
-    targets.sort((a, b) => idx(a) - idx(b));
-    showPanel(targets, canCreate ? [] : missing, `「${loadedSet.name}」 · 있는 댓글 ${matched.size}개` + (missing.length ? ` · 새로 쓸 댓글 ${missing.length}개` : ''));
-    return { ok: true, matched: matched.size, total: loadedSet.blocks.length, missing, create: canCreate };
   }
 
   // 댓글 하나로 열기
   async function openOne(block) {
-    const e = setEntryFor(block);
-    const t = await snapshot(block, e ? e.replies : null, e ? 'set' : 'keep');
-    showPanel([t], [], e ? `세트 「${loadedSet.name}」 내용으로 바꿔요` : '세트가 없어서 지금 대댓글을 그대로 다시 달아요');
+    if (running || loading) return;
+    loading = true;
+    const title = titleOf(block);
+    try {
+      paintStatusPanel({
+        title: '대댓글 읽는 중',
+        sub: title,
+        msg: '답글 목록을 펼치고 있어요…',
+      });
+      const e = setEntryFor(block);
+      const t = await snapshot(block, e ? e.replies : null, e ? 'set' : 'keep');
+      loading = false;
+      showPanel([t], [], e ? `세트 「${loadedSet.name}」 내용으로 바꿔요` : '세트가 없어서 지금 대댓글을 그대로 다시 달아요');
+    } catch (err) {
+      loading = false;
+      paintStatusPanel({
+        title: '대댓글을 읽지 못했어요',
+        sub: title,
+        msg: err?.message || String(err),
+        isError: true,
+      });
+    } finally {
+      loading = false;
+    }
   }
 
   // ───────── 버튼 붙이기 ─────────
   function decorate() {
+    if (suppressDecorate) return;
     for (const block of headerBlocks()) {
       if (block.dataset.rrDone) continue;
       block.dataset.rrDone = '1';
@@ -598,13 +845,21 @@
     }
   }
   decorate();
-  new MutationObserver(() => { clearTimeout(decorate.t); decorate.t = setTimeout(decorate, 300); })
+  new MutationObserver(() => { if (suppressDecorate) return; clearTimeout(decorate.t); decorate.t = setTimeout(decorate, 300); })
     .observe(document.body, { childList: true, subtree: true });
 
   // 세트 기억 (새로고침해도 유지)
   (async () => { try { if (cs) loadedSet = (await cs.get(SET_KEY))[SET_KEY] || null; } catch (e) {} })();
 
   // ───────── 팝업과 주고받기 ─────────
+  function startLoadSet(text, name) {
+    const blocks = parseSet(text);
+    if (!blocks.length) return { ok: false, error: '파일에서 머릿말 댓글(＾ 0o0 …)을 찾지 못했어요.' };
+    loadedSet = { name: name || '댓글 세트', blocks };
+    if (cs) cs.set({ [SET_KEY]: loadedSet }).catch(() => {});
+    openWithSet();
+    return { ok: true, started: true, total: blocks.length };
+  }
   async function loadSet(text, name) {
     const blocks = parseSet(text);
     if (!blocks.length) return { ok: false, error: '파일에서 머릿말 댓글(＾ 0o0 …)을 찾지 못했어요.' };
@@ -615,12 +870,14 @@
   if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((msg, _s, reply) => {
       if (msg?.type === 'RR_LOAD_SET') {
-        loadSet(msg.text, msg.name).then(reply, (e) => reply({ ok: false, error: e.message }));
-        return true;
+        reply(startLoadSet(msg.text, msg.name));
+        return;
       }
       if (msg?.type === 'RR_OPEN') {
-        openWithSet().then(reply, (e) => reply({ ok: false, error: e.message }));
-        return true;
+        if (!loadedSet) { reply({ ok: false, error: '댓글 세트가 없어요.' }); return; }
+        openWithSet();
+        reply({ ok: true, started: true, total: loadedSet.blocks.length });
+        return;
       }
       if (msg?.type === 'RR_PING') { reply({ ok: true, set: loadedSet ? { name: loadedSet.name, n: loadedSet.blocks.length } : null }); return; }
     });

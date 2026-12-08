@@ -1,6 +1,6 @@
-const KINDS = ["main", "start", "guide", "recs", "keyword", "shortcut", "media"];
-const OPTIONAL = ["guide", "recs", "media"];             // 있을 때만 줄을 보여 주는 항목
-const LABEL = { main: "스토리 설정", start: "시작 설정", guide: "플레이가이드", recs: "추천 답변", keyword: "키워드북", shortcut: "단축어", media: "미디어" };
+const KINDS = ["main", "start", "guide", "recs", "keyword", "shortcut", "media", "patchnote"];
+const OPTIONAL = ["guide", "recs", "media", "patchnote"]; // 있을 때만 줄을 보여 주는 항목
+const LABEL = { main: "스토리 설정", start: "시작 설정", guide: "플레이가이드", recs: "추천 답변", keyword: "키워드북", shortcut: "단축어", media: "미디어", patchnote: "패치노트" };
 const STORE_KEY = "crackTxtAutofill.v48.state";
 const P = CrackTxtParser;
 
@@ -9,7 +9,7 @@ let imageState = null;
 let pendingText = null;              // 종류를 몰라 사용자 선택을 기다리는 붙여넣기
 
 const $ = (id) => document.getElementById(id);
-const paste = $("paste"), runButton = $("run"), message = $("message");
+const paste = $("paste"), runButton = $("run"), confirmPatchButton = $("confirmPatch"), message = $("message");
 
 // --------------------------------------------------------------- 저장·복원
 // chrome.storage.local에 둡니다. 팝업이 닫혀도 남습니다.
@@ -51,7 +51,9 @@ async function copyText(text, button, doneLabel = "복사됨 ✓") {
 }
 
 function selectedKinds() { return KINDS.filter((kind) => !!state[kind]); }
+function fillKinds() { return selectedKinds().filter((kind) => kind !== "patchnote"); }
 function filesObject() { return Object.fromEntries(selectedKinds().map((kind) => [kind, state[kind].text])); }
+function sourcesObject() { return Object.fromEntries(selectedKinds().map((kind) => [kind, state[kind].source])); }
 function validation() { return selectedKinds().length ? P.validate(filesObject()) : null; }
 
 function setKind(kind, text, source) {
@@ -131,10 +133,18 @@ function render(info = "") {
     if (!state[kind]) { value.textContent = "없음"; continue; }
     row.classList.add("has");
     const report = P.inspect(kind, state[kind].text);
-    value.textContent = kind === "main"
-      ? `${state[kind].source} · ${state[kind].text.length.toLocaleString()}자`
-      : `${state[kind].source} · ${report.count}/${report.expected}`;
+    if (kind === "main") {
+      value.textContent = `${state[kind].source} · ${state[kind].text.length.toLocaleString()}자`;
+    } else if (kind === "patchnote") {
+      const entries = report.items?.entries || [];
+      const ratings = [...new Set(entries.map((e) => e.rating).filter((r) => r !== "any"))];
+      const summary = entries.length > 2 ? `${entries.length}개 구역` : (ratings.length ? ratings.join("/") : `${entries.length}개`);
+      value.textContent = `${state[kind].source} · ${summary}`;
+    } else {
+      value.textContent = `${state[kind].source} · ${report.count}/${report.expected}`;
+    }
     if (blocked.has(kind)) row.classList.add("bad");
+    else if (kind === "patchnote") row.classList.add(report.count ? (report.notes.length ? "warn" : "ok") : "bad");
     else if (report.count === report.expected) row.classList.add(report.notes.length ? "warn" : "ok");
     else if (report.count === 0 || report.count > report.expected) row.classList.add("bad");
     else row.classList.add("warn");
@@ -142,14 +152,22 @@ function render(info = "") {
 
   $("imagePicker").hidden = !state.media;
   const imageReady = !state.media || (imageState && imageState.size <= 5 * 1024 * 1024);
-  runButton.disabled = !result || result.errors.length > 0 || !imageReady;
+  const fills = fillKinds();
+  runButton.disabled = !fills.length || !result || result.errors.length > 0 || !imageReady;
+  confirmPatchButton.hidden = !state.patchnote;
+  confirmPatchButton.disabled = !state.patchnote || blocked.has("patchnote");
+  confirmPatchButton.classList.toggle("primary", !fills.length);
+  confirmPatchButton.textContent = fills.length ? "바로 수정 확정 (패치노트 입력)" : "수정 확정 (패치노트 입력)";
 
   if (pendingText) return notice("warn", "위에서 이 내용이 어느 항목인지 골라 주세요.");
   if (!result) return notice("", info);
   if (result.errors.length) return notice("bad", `${info ? `${info}\n` : ""}${result.errors.join("\n")}\n\n파일을 고친 뒤 다시 넣어 주세요.`);
   if (!imageReady) return notice("bad", "media가 있으면 5MB 이하 이미지를 선택해야 합니다.");
   if (result.warnings.length) return notice("warn", `${info ? `${info}\n` : ""}${result.warnings.join("\n")}\n이대로 실행해도 됩니다.`);
-  notice("ok", `${info ? `${info}\n` : ""}입력할 항목: ${result.selected.join(", ")}`);
+  const labelText = fills.length
+    ? `입력할 항목: ${fills.join(", ")}${state.patchnote ? " (+ 패치노트 대기)" : ""}`
+    : "패치노트 준비됨 · 아래 ‘수정 확정’을 눌러 주세요.";
+  notice("ok", `${info ? `${info}\n` : ""}${labelText}`);
 }
 
 // --------------------------------------------------------------- 파일로 불러오기(기존 방식)
@@ -157,6 +175,7 @@ function detectKindByName(filename) {
   const name = filename.normalize("NFKC").toLowerCase();
   if (/플레이\s*가이드|play[\s_-]*guide/.test(name)) return "guide";
   if (/추천\s*답변|recommend|[_\- ]recs?[._(]/.test(name)) return "recs";
+  if (/패치\s*노트|patch[\s_-]*notes?|release[\s_-]*notes?|업데이트\s*노트/.test(name)) return "patchnote";
   return KINDS.find((kind) =>
     name.includes(`_${kind}`) || name.includes(`-${kind}`) || name.includes(` ${kind}`) ||
     name.startsWith(`${kind}.`) || name.startsWith(`${kind}(`)
@@ -182,7 +201,7 @@ async function loadFiles(event) {
   save();
   const parts = [];
   if (applied.length) parts.push(`${[...new Set(applied)].join(", ")} 불러왔습니다.`);
-  if (unknown.length) parts.push(`종류를 알 수 없어 제외: ${unknown.join(", ")} (파일명에 _main, _keyword, 플레이가이드, 추천답변 등을 넣어 주세요)`);
+  if (unknown.length) parts.push(`종류를 알 수 없어 제외: ${unknown.join(", ")} (파일명에 _main, _keyword, 플레이가이드, 추천답변, 패치노트 등을 넣어 주세요)`);
   render(parts.join("\n"));
 }
 $("txtFilesQuick").addEventListener("change", loadFiles);
@@ -228,13 +247,40 @@ runButton.addEventListener("click", async () => {
   try {
     const response = await sendToPage(tab.id, {
       type: "CRACK_TXT_AUTOFILL_RUN_V47",
-      payload: { files, image: files.media ? imageState : null },
+      payload: { files, fileSources: sourcesObject(), image: files.media ? imageState : null },
     });
     notice(response?.ok ? "ok" : "bad", response?.ok ? "페이지 오른쪽 아래 진행 창을 확인하세요." : (response?.error || "실행하지 못했습니다."));
   } catch (error) {
     notice("bad", `실행 오류: ${error.message}`);
   } finally {
-    setTimeout(() => { runButton.disabled = false; }, 700);
+    setTimeout(() => { render(); }, 700);
+  }
+});
+
+confirmPatchButton.addEventListener("click", async () => {
+  if (!state.patchnote) return;
+  confirmPatchButton.disabled = true;
+  notice("", "수정 확정 창을 여는 중…");
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || !tab.url?.startsWith("https://crack.wrtn.ai/builder/story")) {
+    render();
+    notice("bad", "크랙 스토리 수정 페이지를 먼저 열어 주세요.");
+    return;
+  }
+  try {
+    const response = await sendToPage(tab.id, {
+      type: "CRACK_TXT_CONFIRM_PATCH_V1",
+      payload: {
+        patchNoteText: state.patchnote.text,
+        patchNoteSource: state.patchnote.source,
+        fileSources: sourcesObject(),
+      },
+    });
+    notice(response?.ok ? "ok" : "bad", response?.ok ? "페이지 오른쪽 아래 창에서 확인하세요." : (response?.error || "실행하지 못했습니다."));
+  } catch (error) {
+    notice("bad", `실행 오류: ${error.message}`);
+  } finally {
+    setTimeout(() => { render(); }, 700);
   }
 });
 
@@ -287,6 +333,10 @@ function replyResult(res) {
   const msg = $("replyMsg");
   msg.className = "hint";
   if (!res?.ok) { msg.textContent = res?.error || "실행하지 못했어요."; return; }
+  if (res.started) {
+    msg.textContent = "작품 화면 오른쪽 아래 창에서 댓글을 불러오는 중이에요.\n창에서 진행 상황을 확인해 주세요.";
+    return;
+  }
   const miss = res.missing?.length || 0;
   msg.textContent = `파일의 댓글 ${res.total}개 중 ${res.matched}개를 찾았어요.` +
     (miss ? (res.create ? ` 없는 ${miss}개는 머릿말부터 새로 써요.` : ` 없는 댓글 ${miss}개는 건너뛰어요.`) : "") +

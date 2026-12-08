@@ -29,7 +29,7 @@
 
     <label class="filebtn"><input id="txtFilesQuick" type="file" accept=".txt,.md,text/plain,text/markdown" multiple>
       <b>이미 만든 파일 넣기</b>
-      <span>main · start · keyword · shortcut · 플레이가이드 · 추천답변</span>
+      <span>main · start · keyword · shortcut · 플레이가이드 · 추천답변 · 패치노트</span>
     </label>
 
     <section class="group" id="status">
@@ -40,6 +40,7 @@
       <div class="group-row" data-kind="keyword"><span>keyword <i>키워드북</i></span><b>없음</b><button class="x" title="이 항목 비우기">×</button></div>
       <div class="group-row" data-kind="shortcut"><span>shortcut <i>단축어</i></span><b>없음</b><button class="x" title="이 항목 비우기">×</button></div>
       <div class="group-row" data-kind="media"><span>media <i>미디어</i></span><b>없음</b><button class="x" title="이 항목 비우기">×</button></div>
+      <div class="group-row" data-kind="patchnote"><span>patch <i>패치노트</i></span><b>없음</b><button class="x" title="이 항목 비우기">×</button></div>
     </section>
 
     <label id="imagePicker" class="group pad picker" hidden>
@@ -50,6 +51,7 @@
 
     <p id="message"></p>
     <button id="run" class="btn primary big wide" disabled>있는 항목만 자동 입력</button>
+    <button id="confirmPatch" class="btn big wide" hidden>바로 수정 확정 (패치노트 입력)</button>
 
     <details id="fallback">
       <summary>파일 대신 내용을 직접 붙여넣기</summary>
@@ -59,13 +61,13 @@
         <div id="chooser" hidden>
           <p class="hint">어느 항목인지 모르겠어요. 골라 주세요:</p>
           <div class="choices">
-            <button class="btn" data-choose="main">main</button><button class="btn" data-choose="start">start</button><button class="btn" data-choose="guide">플레이가이드</button><button class="btn" data-choose="recs">추천답변</button><button class="btn" data-choose="keyword">keyword</button><button class="btn" data-choose="shortcut">shortcut</button><button class="btn" data-choose="media">media</button>
+            <button class="btn" data-choose="main">main</button><button class="btn" data-choose="start">start</button><button class="btn" data-choose="guide">플레이가이드</button><button class="btn" data-choose="recs">추천답변</button><button class="btn" data-choose="keyword">keyword</button><button class="btn" data-choose="shortcut">shortcut</button><button class="btn" data-choose="media">media</button><button class="btn" data-choose="patchnote">패치노트</button>
           </div>
         </div>
       </section>
     </details>
 
-    <p class="foot">고른 keyword·shortcut·media는 기존 항목을 지우고 다시 만들어요. 추천 답변은 파일에 있는 개수로 맞춰요. 없는 항목은 건드리지 않아요. 실행 중 크롬에 「디버깅 중」 안내가 뜰 수 있어요. 상단 ‘수정’은 자동으로 누르지 않아요.</p>
+    <p class="foot">고른 keyword·shortcut·media는 기존 항목을 지우고 다시 만들어요. 추천 답변은 파일에 있는 개수로 맞춰요. 없는 항목은 건드리지 않아요. 패치노트를 같이 넣으면 완료 창의 ‘수정 확정’으로 [수정]을 누르고 S/US 패치노트를 붙여넣어요(최종 [등록]은 직접 눌러요).</p>
     </div>
 
     <div class="tab" data-panel="reply" hidden>
