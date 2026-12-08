@@ -255,7 +255,7 @@ async function openFolderPicker(autoClose = false) {
   return { ok: true };
 }
 
-const DEAREST_TYPES = ["DEAREST_OPEN_PICKER", "DEAREST_STATUS", "DEAREST_SCAN", "DEAREST_MATCH", "DEAREST_READ_FILES", "DEAREST_FETCH_MY_WORKS"];
+const DEAREST_TYPES = ["DEAREST_OPEN_PICKER", "DEAREST_STATUS", "DEAREST_SCAN", "DEAREST_MATCH", "DEAREST_READ_FILES", "DEAREST_READ_COMMENT", "DEAREST_FETCH_MY_WORKS"];
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!DEAREST_TYPES.includes(msg?.type)) return;
   (async () => {
@@ -306,6 +306,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (!entry) return { ok: false, error: "이 작품과 일치하는 폴더를 찾지 못했어요." };
       const { files, fileSources } = await D.readEntryFiles(res.handle, entry, msg.kinds || D.ALL_KINDS);
       return { ok: true, entry, files, fileSources };
+    }
+    if (msg.type === "DEAREST_READ_COMMENT") {
+      const res = await ensureDearestIndex({ force: !!msg.force });
+      if (!res.ok) return { ok: false, needFolder: !!res.needFolder, needPermission: !!res.needPermission, rootName: res.rootName || "" };
+      let entry = msg.entry || null;
+      if (msg.name) {
+        entry = D.matchStory(res.index, { name: msg.name, isAdult: msg.isAdult }) || entry;
+      }
+      if (!entry) return { ok: false, error: "이 작품과 일치하는 폴더를 찾지 못했어요." };
+      const comment = await D.readCommentFile(res.handle, entry);
+      if (!comment) return { ok: false, error: `최신 폴더(${entry.latestDir})에 댓글세트 파일이 없어요.` };
+      return { ok: true, entry, text: comment.text, name: comment.name };
     }
   })().then(sendResponse).catch((error) => sendResponse({ ok: false, error: String(error?.message || error) }));
   return true;

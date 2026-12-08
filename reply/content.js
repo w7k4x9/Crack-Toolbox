@@ -557,6 +557,7 @@
       } finally {
         running = false;
         paintRun();
+        try { window.dispatchEvent(new CustomEvent('CRACK_REPLY_RUN_DONE', { detail: { ok: !!result?.ok, msg: result?.msg || '' } })); } catch (_) {}
       }
     }
 
@@ -623,8 +624,18 @@
   }
 
   async function loadAllComments(wantedNormTitles = null, onProgress = null) {
-    const first = document.querySelector('button[aria-label^="답글"]') || topComposer()?.ta;
-    if (!first) return { loaded: 0, matched: 0, aborted: false };
+    let first = document.querySelector('button[aria-label^="답글"]') || topComposer()?.ta;
+    if (!first) {
+      // 상세 설명 이미지가 길어 댓글 영역이 아직 안 불려왔으면 먼저 아래로 내려서 댓글을 깨운다
+      const docSc = document.scrollingElement || document.documentElement;
+      for (let i = 0; i < 14 && !first && !loadCancel; i++) {
+        window.scrollTo(0, docSc.scrollHeight);
+        docSc.scrollTop = docSc.scrollHeight;
+        await sleep(500);
+        first = document.querySelector('button[aria-label^="답글"]') || topComposer()?.ta;
+      }
+      if (!first) return { loaded: 0, matched: 0, aborted: loadCancel === 'abort' };
+    }
     const sc = scrollerOf(first);
     const isDoc = sc === document.scrollingElement || sc === document.documentElement || sc === document.body;
     const keep = isDoc ? window.scrollY : sc.scrollTop;

@@ -21,11 +21,12 @@ function renderList(index) {
   list.innerHTML = entries.map((e) => {
     const kinds = Object.keys(e.files || {}).filter((k) => k !== 'patchnote').length;
     const hasPatch = !!e.files?.patchnote;
+    const hasCmt = !!e.commentFile;
     const aud = e.audience === 'male' ? ' · 남성향' : '';
     return `<div class="item">
       <span class="badge ${e.rating === 'US' ? 'us' : 's'}">${e.rating}</span>
       <span class="t" title="${esc(e.pathLabel)}">${esc(e.title)}${aud}</span>
-      <span class="p">${esc(e.latestDir)} · ${kinds}개${hasPatch ? '+패치' : ''}</span>
+      <span class="p">${esc(e.latestDir)} · ${kinds}개${hasPatch ? '+패치' : ''}${hasCmt ? '+댓글' : ''}</span>
     </div>`;
   }).join('');
 }

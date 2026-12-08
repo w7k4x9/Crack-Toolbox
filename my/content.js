@@ -48,7 +48,7 @@
   async function clearJob() { if (cs) await cs.remove(JOB_KEY); }
   async function getPrefs() {
     const raw = cs ? (await cs.get(PREFS_KEY))[PREFS_KEY] : null;
-    return Object.assign({ kinds: [...ALL_KINDS], autoRunOnEdit: false }, raw || {});
+    return Object.assign({ kinds: [...ALL_KINDS], autoRunOnEdit: false, autoRunOnDetail: false, myMode: 'prompt' }, raw || {});
   }
   async function setPrefs(patch) {
     const next = Object.assign(await getPrefs(), patch);
@@ -61,6 +61,10 @@
     if (location.pathname !== '/builder/story') return null;
     const q = new URLSearchParams(location.search);
     return q.get('type') === 'edit' ? (q.get('storyId') || '') : null;
+  }
+  function detailStoryId() {
+    const m = location.pathname.match(/^\/detail\/([^/?#]+)/);
+    return m ? decodeURIComponent(m[1]) : null;
   }
 
   async function waitFor(fn, ms = 10000, step = 150) {
@@ -317,6 +321,9 @@
     .msg.warn { color: var(--warn); }
     .msg.bad { color: var(--danger); }
     .st { width: 18px; text-align: center; flex: 0 0 auto; }
+    .seg { display: flex; gap: 4px; padding: 3px; margin: 2px 14px 6px; background: var(--fill); border-radius: 9px; }
+    .seg button { flex: 1; border: 0; background: transparent; color: var(--text2); border-radius: 7px; padding: 5px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+    .seg button.on { background: var(--accent); color: #fff; }
   `;
 
   function paint(html, topPx = 68) {
@@ -334,16 +341,48 @@
 
   // ---------- 배치 실행 UI & 오케스트레이션 ----------
   const ICON = { wait: '○', opening: '↗', filling: '⏳', review: '👀', done: '✓', skip: '–', error: '⚠️' };
+  let detailAutoRanKey = '';
+  let commentNextTimer = null;
+
+  function clearCommentNextTimer() {
+    if (commentNextTimer) { clearTimeout(commentNextTimer); commentNextTimer = null; }
+  }
+
+  async function advanceBatchToNext(markDone = true) {
+    clearCommentNextTimer();
+    const j = await getJob();
+    if (!j || !j.running) return;
+    if (j.items[j.index]) j.items[j.index].status = markDone ? 'done' : 'skip';
+    j.index++;
+    j.phase = 'goto';
+    if (j.index >= j.items.length) j.running = false;
+    await setJob(j);
+    if (j.running) {
+      if (j.mode === 'comment') {
+        const nextItem = j.items[j.index];
+        const nextId = nextItem.sourceId || nextItem.storyId;
+        location.assign(`/detail/${encodeURIComponent(nextId)}#comment`);
+      } else {
+        if (!isMyPage()) location.assign('/my');
+        else tick();
+      }
+    } else {
+      renderBatchBanner(j, `끝났어요! ${j.items.filter((x) => x.status === 'done').length}개 작품을 처리했습니다.`);
+    }
+  }
 
   function renderBatchBanner(job, note = '', isError = false, extra = {}) {
-    const cur = job.items[job.index];
+    const isComment = job.mode === 'comment';
     const doneCount = job.items.filter((x) => x.status === 'done').length;
     const isEdit = !!editStoryId();
     const topPx = isEdit ? 108 : 68;
+    const heading = job.running
+      ? `${isComment ? '댓글 일괄 변경' : '폴더 일괄 입력'} (${Math.min(job.index + 1, job.items.length)}/${job.items.length})`
+      : `${isComment ? '댓글 일괄 변경' : '폴더 일괄 입력'} 완료`;
     const r = paint(`
       <div class="card">
         <div class="hd">
-          <b>${job.running ? `폴더 일괄 입력 (${Math.min(job.index + 1, job.items.length)}/${job.items.length})` : '폴더 일괄 입력 완료'}</b>
+          <b>${heading}</b>
           ${job.running ? '' : '<button class="icon" id="close">✕</button>'}
         </div>
         <div class="sub">완료 ${doneCount}개 · 전체 ${job.items.length}개</div>
@@ -354,7 +393,7 @@
               <span class="badge ${it.isAdult ? 'us' : 's'}">${it.isAdult ? 'US' : 'S'}</span>
               <div class="main">
                 <div class="t">${esc(it.name)}</div>
-                <div class="d">${esc(it.error || (it.status === 'review' ? '확인 후 [등록]을 눌러 주세요' : it.status === 'filling' ? '프롬프트·패치노트 입력 중…' : it.entry?.latestDir || ''))}</div>
+                <div class="d">${esc(it.error || (it.status === 'review' ? (isComment ? '아래 창에서 댓글 변경 진행' : '확인 후 [등록]을 눌러 주세요') : it.status === 'filling' ? (isComment ? '댓글세트 불러오는 중…' : '프롬프트·패치노트 입력 중…') : it.entry?.latestDir || ''))}</div>
               </div>
             </div>`).join('')}
         </div>
@@ -362,35 +401,39 @@
           ${note ? `<p class="msg ${isError ? 'bad' : job.phase === 'review' ? 'ok' : ''}">${esc(note)}</p>` : ''}
           <div class="btns">
             ${extra.needPerm ? '<button class="btn" id="perm">폴더 권한 허용</button>' : ''}
-            ${job.running && (job.phase === 'review' || isError) ? '<button class="btn" id="next">다음 작품으로 →</button>' : ''}
+            ${extra.countdown ? '<button class="btn sub" id="hold">잠깐 멈춤</button>' : ''}
+            ${job.running && (job.phase === 'review' || isError) ? `<button class="btn" id="next">${extra.countdown ? '지금 이동 →' : '다음 작품으로 →'}</button>` : ''}
             ${job.running ? '<button class="btn sub" id="stop">중지</button>' : '<button class="btn" id="doneClose">닫기</button>'}
           </div>
         </div>
       </div>`, topPx);
 
     r.getElementById('perm')?.addEventListener('click', () => sendBg({ type: 'DEAREST_OPEN_PICKER', autoClose: true }));
-    r.getElementById('next')?.addEventListener('click', async () => {
-      const j = await getJob();
-      if (!j || !j.running) return;
-      if (j.items[j.index]) j.items[j.index].status = j.phase === 'review' ? 'done' : 'skip';
-      j.index++;
-      j.phase = 'goto';
-      if (j.index >= j.items.length) j.running = false;
-      await setJob(j);
-      if (j.running) {
-        if (!isMyPage()) location.assign('/my');
-        else tick();
-      } else {
-        renderBatchBanner(j, `끝났어요! ${j.items.filter((x) => x.status === 'done').length}개 작품을 처리했습니다.`);
-      }
+    r.getElementById('hold')?.addEventListener('click', () => {
+      clearCommentNextTimer();
+      renderBatchBanner(job, '자동 이동을 멈췄어요. 준비되면 [다음 작품으로 →]를 눌러 주세요.');
     });
+    r.getElementById('next')?.addEventListener('click', () => advanceBatchToNext(job.phase === 'review'));
     r.getElementById('stop')?.addEventListener('click', async () => {
+      clearCommentNextTimer();
       const j = await getJob();
       if (j) { j.running = false; await setJob(j); renderBatchBanner(j, '일괄 작업을 중지했어요.'); }
     });
-    const finishClose = async () => { await clearJob(); tick(); };
+    const finishClose = async () => { clearCommentNextTimer(); await clearJob(); tick(); };
     r.getElementById('close')?.addEventListener('click', finishClose);
     r.getElementById('doneClose')?.addEventListener('click', finishClose);
+  }
+
+  async function runCommentSetWithDearest({ name, isAdult, entry }) {
+    const read = await sendBg({ type: 'DEAREST_READ_COMMENT', name, isAdult, entry });
+    if (!read.ok) return read;
+    const loader = await waitFor(() => window.__crackReplyRewriterLoad, 6000, 100);
+    if (!loader) return { ok: false, error: '대댓글 바꾸기 스크립트가 아직 준비되지 않았어요.' };
+    // 상세 설명이 길어서 댓글 영역이 아직 안 보이면 먼저 아래로 내려 둔다
+    const docSc = document.scrollingElement || document.documentElement;
+    window.scrollTo(0, docSc.scrollHeight);
+    loader(read.text, read.name.replace(/\.(md|txt)$/i, ''));
+    return { ok: true, fileName: read.name };
   }
 
   async function runAutofillWithDearest({ name, isAdult, entry, kinds, autoConfirmPatch = true }) {
@@ -447,6 +490,63 @@
     }
 
     const item = job.items[job.index];
+
+    // ---------- 댓글세트 일괄 변경 모드 ----------
+    if (job.mode === 'comment') {
+      const did = detailStoryId();
+      const targetId = item.sourceId || item.storyId;
+      if (job.phase === 'goto') {
+        if (!did || (targetId && did !== targetId)) {
+          item.status = 'opening';
+          await setJob(job);
+          renderBatchBanner(job, `(${job.index + 1}/${job.items.length}) ${item.name} 작품 화면 여는 중…`);
+          location.assign(`/detail/${encodeURIComponent(targetId)}#comment`);
+          return;
+        }
+        job.phase = 'filling';
+        await setJob(job);
+      }
+      if (job.phase === 'filling' && did) {
+        item.status = 'filling';
+        await setJob(job);
+        renderBatchBanner(job, `(${job.index + 1}/${job.items.length}) ${item.name} 댓글세트 불러오는 중…`);
+        await sleep(800);
+        const res = await runCommentSetWithDearest({ name: item.name, isAdult: item.isAdult, entry: item.entry });
+        if (res?.needPermission || res?.needFolder) {
+          renderBatchBanner(job, '폴더 읽기 권한을 다시 허용해 주세요. 허용하면 자동으로 이어서 진행해요.', true, { needPerm: true });
+          return;
+        }
+        if (!res?.ok) {
+          item.status = 'error';
+          item.error = res?.error || '댓글세트를 불러오지 못했어요.';
+          await setJob(job);
+          renderBatchBanner(job, `${item.name}: ${item.error}`, true);
+          return;
+        }
+        item.status = 'review';
+        job.phase = 'review';
+        await setJob(job);
+        const next = job.items[job.index + 1];
+        renderBatchBanner(
+          job,
+          next
+            ? `댓글세트(${res.fileName})를 열었어요!\n오른쪽 아래 「대댓글 바꾸기」 창에서 바꾸기를 완료하면 다음 작품(${job.index + 2}/${job.items.length}: ${next.name})으로 넘어갈 수 있어요.`
+            : `마지막 작품의 댓글세트(${res.fileName})를 열었어요!\n오른쪽 아래 「대댓글 바꾸기」 창에서 확인하고 진행해 주세요.`
+        );
+        return;
+      }
+      if (job.phase === 'review' && did) {
+        const next = job.items[job.index + 1];
+        renderBatchBanner(
+          job,
+          next
+            ? `오른쪽 아래 「대댓글 바꾸기」 창에서 바꾸기를 진행해 주세요.\n완료되면 자동으로 다음 작품(${job.index + 2}/${job.items.length}: ${next.name})으로 넘어가요.`
+            : '오른쪽 아래 「대댓글 바꾸기」 창에서 확인하고 진행해 주세요.'
+        );
+      }
+      return;
+    }
+
     const sid = editStoryId();
 
     // 1) [등록] 대기 중이었는데 수정 화면을 벗어남(/my 등으로 이동됨) → 저장 완료로 보고 다음 작품으로!
@@ -589,8 +689,14 @@
 
     const stories = await fetchAllMyStories(false);
     const entries = status.entries || [];
-    const rows = stories.map((s) => ({ ...s, entry: matchInEntries(entries, s) }));
-    const matchedRows = rows.filter((x) => x.entry);
+    const myMode = prefs.myMode === 'comment' ? 'comment' : 'prompt';
+    const isCommentMode = myMode === 'comment';
+    const rows = stories.map((s) => {
+      const e = matchInEntries(entries, s);
+      const ok = isCommentMode ? !!(e && e.commentFile) : !!e;
+      return { ...s, entry: e, ok };
+    });
+    const matchedRows = rows.filter((x) => x.ok);
     const newestDate = matchedRows.reduce((best, x) => {
       const d = (x.entry.latestDir || '').slice(0, 6);
       return d > best ? d : best;
@@ -608,13 +714,18 @@
           <button class="icon" id="folder" title="폴더 변경">📁</button>
           <button class="icon" id="close" title="접기">✕</button>
         </div>
-        <div class="sub">📁 ${esc(status.rootName)} · 내 스토리 ${rows.length}개 중 ${matchedRows.length}개 매칭</div>
+        <div class="seg">
+          <button type="button" data-mode="prompt" class="${!isCommentMode ? 'on' : ''}">프롬프트 입력</button>
+          <button type="button" data-mode="comment" class="${isCommentMode ? 'on' : ''}">댓글세트 변경</button>
+        </div>
+        <div class="sub">📁 ${esc(status.rootName)} · 내 스토리 ${rows.length}개 중 ${matchedRows.length}개 ${isCommentMode ? '댓글세트 매칭' : '매칭'}</div>
+        ${!isCommentMode ? `
         <div class="sec">
           <div style="font-size:11px;color:var(--text2)">입력할 항목</div>
           <div class="chips">
             ${ALL_KINDS.map((k) => `<label class="chip"><input type="checkbox" data-kind="${k}" ${prefs.kinds.includes(k) ? 'checked' : ''}>${KIND_LABEL[k]}</label>`).join('')}
           </div>
-        </div>
+        </div>` : ''}
         <div class="quick">
           ${newestDate ? `<button class="mini" id="selNewest">최신(${newestDate})만</button>` : ''}
           <button class="mini" id="selAll">매칭 전체</button>
@@ -626,29 +737,34 @@
             const e = x.entry;
             const cnt = e ? Object.keys(e.files || {}).filter((k) => k !== 'patchnote' && prefs.kinds.includes(k)).length : 0;
             const hasP = !!(e?.files?.patchnote && prefs.kinds.includes('patchnote'));
-            return `<div class="row ${e ? '' : 'miss'}">
-              <input type="checkbox" data-sid="${esc(x.storyId)}" ${on ? 'checked' : ''} ${e ? '' : 'disabled'}>
+            const detail = isCommentMode
+              ? (x.ok ? `${esc(e.latestDir)}${e.subDir ? '/' + esc(e.subDir) : ''} · 댓글세트${x.visibility === 'private' ? ' (비공개)' : ''}` : (e ? `${esc(e.latestDir)} · 댓글세트 파일 없음` : '일치하는 폴더 없음'))
+              : (e ? `${esc(e.latestDir)}${e.subDir ? '/' + esc(e.subDir) : ''} · ${cnt}개${hasP ? '+패치' : ''}` : '일치하는 폴더 없음');
+            return `<div class="row ${x.ok ? '' : 'miss'}">
+              <input type="checkbox" data-sid="${esc(x.storyId)}" ${on ? 'checked' : ''} ${x.ok ? '' : 'disabled'}>
               <span class="badge ${x.isAdult ? 'us' : 's'}">${x.isAdult ? 'US' : 'S'}</span>
               <div class="main">
                 <div class="t" title="${esc(x.name)}">${esc(x.name)}</div>
-                <div class="d">${e ? `${esc(e.latestDir)}${e.subDir ? '/' + esc(e.subDir) : ''} · ${cnt}개${hasP ? '+패치' : ''}` : '일치하는 폴더 없음'}</div>
+                <div class="d">${detail}</div>
               </div>
-              ${e ? `<button class="go1" data-one="${esc(x.storyId)}" title="이 작품만 바로 실행">▶</button>` : ''}
+              ${x.ok ? `<button class="go1" data-one="${esc(x.storyId)}" title="이 작품만 바로 실행">▶</button>` : ''}
             </div>`;
           }).join('') : '<p class="msg" style="padding:10px">작품 목록을 읽는 중이에요. 잠시 후 ↻를 눌러 주세요.</p>'}
         </div>
         <div class="foot">
-          <button class="btn" id="startBatch" ${mySelected.size && prefs.kinds.length ? '' : 'disabled'}>
-            선택한 ${mySelected.size}개 순서대로 자동 입력
+          <button class="btn" id="startBatch" ${mySelected.size && (isCommentMode || prefs.kinds.length) ? '' : 'disabled'}>
+            선택한 ${mySelected.size}개 ${isCommentMode ? '댓글세트 순서대로 시작' : '순서대로 자동 입력'}
           </button>
         </div>
       </div>`, 68);
 
     const startItems = async (pickedRows) => {
       const p = await getPrefs();
-      if (!pickedRows.length || !p.kinds.length) return;
+      if (!pickedRows.length) return;
+      if (!isCommentMode && !p.kinds.length) return;
       const job = {
         running: true,
+        mode: myMode,
         owner: TAB_ID,
         kinds: p.kinds,
         index: 0,
@@ -669,6 +785,13 @@
       tick();
     };
 
+    r.querySelectorAll('[data-mode]').forEach((b) => {
+      b.onclick = async () => {
+        mySelected.clear();
+        await setPrefs({ myMode: b.dataset.mode });
+        tick();
+      };
+    });
     r.getElementById('close').onclick = () => { collapsed = true; tick(); };
     r.getElementById('folder').onclick = () => sendBg({ type: 'DEAREST_OPEN_PICKER', autoClose: true });
     r.getElementById('rescan').onclick = async () => { await sendBg({ type: 'DEAREST_SCAN', force: true }); await fetchAllMyStories(true); tick(); };
@@ -691,7 +814,7 @@
         if (el.checked) mySelected.add(id); else mySelected.delete(id);
         const btn = r.getElementById('startBatch');
         btn.disabled = !mySelected.size;
-        btn.textContent = `선택한 ${mySelected.size}개 순서대로 자동 입력`;
+        btn.textContent = `선택한 ${mySelected.size}개 ${isCommentMode ? '댓글세트 순서대로 시작' : '순서대로 자동 입력'}`;
       };
     });
     r.querySelectorAll('[data-one]').forEach((el) => {
@@ -857,6 +980,116 @@
     }
   }
 
+  // ---------- /detail/<storyId>(작품 상세) 댓글세트 개별 자동 인식 ----------
+  async function readDetailStoryInfo(did) {
+    const mine = await fetchAllMyStories(false);
+    const hit = mine.find((s) => s.sourceId === did || s.storyId === did || s.id === did);
+    if (hit) return { name: hit.name, isAdult: hit.isAdult };
+    const h = document.querySelector('h1,h2');
+    const name = (h?.textContent || document.title || '').replace(/\s*[-|·]\s*크랙.*$/i, '').trim();
+    const pageText = document.body?.innerText?.slice(0, 1200) || '';
+    const isAdult = pageText.includes('언세이프티') ? true : (pageText.includes('세이프티') || /\s*ˢᵃᶠᵉᵗʸ\s*$/u.test(name) ? false : null);
+    return name ? { name, isAdult } : null;
+  }
+
+  async function renderDetailIdle() {
+    const did = detailStoryId();
+    if (!did) return hide();
+    const info = await readDetailStoryInfo(did);
+    const prefs = await getPrefs();
+    const matchedRes = info?.name
+      ? await sendBg({ type: 'DEAREST_MATCH', name: info.name, isAdult: info.isAdult })
+      : await sendBg({ type: 'DEAREST_STATUS' });
+
+    if (matchedRes.needFolder) return hide();
+    if (matchedRes.needPermission) {
+      const r = paint('<button class="pill" id="grant">💬 폴더 권한 다시 허용</button>', 68);
+      r.getElementById('grant').onclick = () => sendBg({ type: 'DEAREST_OPEN_PICKER', autoClose: true });
+      return;
+    }
+
+    const entry = matchedRes.entry || null;
+    if (!entry?.commentFile) {
+      if (collapsed) return hide();
+      const r = paint(`
+        <div class="card">
+          <div class="hd"><b>댓글세트 자동 열기</b><button class="icon" id="close">✕</button></div>
+          <div class="foot" style="border-top:0">
+            <p class="msg warn">이 작품(${esc(info?.name || '?')})의 최신 폴더에서 댓글세트 파일을 찾지 못했어요.</p>
+          </div>
+        </div>`, 68);
+      r.getElementById('close').onclick = () => { collapsed = true; tick(); };
+      return;
+    }
+
+    if (collapsed) {
+      const r = paint(`<button class="pill" id="open">💬 ${esc(entry.latestDir)} · 댓글세트 열기</button>`, 68);
+      r.getElementById('open').onclick = () => { collapsed = false; tick(); };
+      if (prefs.autoRunOnDetail && detailAutoRanKey !== `${did}:${entry.latestDir}`) {
+        detailAutoRanKey = `${did}:${entry.latestDir}`;
+        runCommentSetWithDearest({ name: info?.name || entry.title, isAdult: info?.isAdult, entry });
+      }
+      return;
+    }
+
+    const r = paint(`
+      <div class="card">
+        <div class="hd">
+          <b>댓글세트 자동 열기</b>
+          <button class="icon" id="rescan" title="최신 폴더 다시 찾기">↻</button>
+          <button class="icon" id="close" title="접기">✕</button>
+        </div>
+        <div class="sub">${info?.isAdult ? '[US] ' : '[S] '}${esc(info?.name || entry.title)}</div>
+        <div class="sec">
+          <div style="font-weight:600;font-size:12px">📁 ${esc(entry.latestDir)}${entry.subDir ? ` / ${esc(entry.subDir)}` : ''}</div>
+          <div style="font-size:11px;color:var(--text2);margin-top:2px">${esc(entry.commentFileName)}</div>
+        </div>
+        <div class="foot">
+          <label class="opt"><input type="checkbox" id="autoDetail" ${prefs.autoRunOnDetail ? 'checked' : ''}>작품 화면 열면 자동으로 댓글세트 열기</label>
+          <p class="msg" id="detailMsg"></p>
+          <button class="btn" id="openSet">최신 댓글세트 불러오기</button>
+        </div>
+      </div>`, 68);
+
+    r.getElementById('close').onclick = () => { collapsed = true; tick(); };
+    r.getElementById('rescan').onclick = async () => { await sendBg({ type: 'DEAREST_SCAN', force: true }); tick(); };
+    r.getElementById('autoDetail').onchange = async (ev) => { await setPrefs({ autoRunOnDetail: ev.target.checked }); };
+    r.getElementById('openSet').onclick = async () => {
+      const msg = r.getElementById('detailMsg');
+      msg.className = 'msg';
+      msg.textContent = '댓글세트를 불러와서 댓글을 확인하는 중…';
+      const res = await runCommentSetWithDearest({ name: info?.name || entry.title, isAdult: info?.isAdult, entry });
+      if (res?.ok) {
+        msg.className = 'msg ok';
+        msg.textContent = '아래 「대댓글 바꾸기」 창에서 확인해 주세요.';
+      } else {
+        msg.className = 'msg bad';
+        msg.textContent = res?.error || '불러오지 못했어요.';
+      }
+    };
+  }
+
+  // reply/content.js에서 대댓글 바꾸기가 완료되면 일괄 댓글 모드 자동 진행 안내
+  window.addEventListener('CRACK_REPLY_RUN_DONE', async (ev) => {
+    if (!ev?.detail?.ok) return;
+    const job = await getJob();
+    if (!job || !job.running || job.owner !== TAB_ID || job.mode !== 'comment' || job.phase !== 'review') return;
+    const item = job.items[job.index];
+    if (!item) return;
+    item.status = 'done';
+    await setJob(job);
+    const next = job.items[job.index + 1];
+    if (!next) {
+      job.running = false;
+      await setJob(job);
+      renderBatchBanner(job, `모든 작품의 댓글 변경이 끝났어요! (${job.items.filter((x) => x.status === 'done').length}개)`);
+      return;
+    }
+    renderBatchBanner(job, `✓ ${item.name} 변경 완료! 3초 뒤 다음 작품(${next.name})으로 이동해요…`, false, { countdown: true });
+    clearCommentNextTimer();
+    commentNextTimer = setTimeout(() => advanceBatchToNext(true), 3000);
+  });
+
   // ---------- 메인 루프 (SPA 라우팅 & 포커스 복귀 감지) ----------
   async function tick() {
     if (busy) return;
@@ -869,6 +1102,7 @@
       }
       if (isMyPage()) await renderMyIdle();
       else if (editStoryId()) await renderEditIdle();
+      else if (detailStoryId()) await renderDetailIdle();
       else hide();
     } finally {
       busy = false;
@@ -887,7 +1121,7 @@
 
   // folder.html에서 권한 허용 후 크랙 탭으로 돌아오면 자동 갱신/재개
   window.addEventListener('focus', () => {
-    if (isMyPage() || editStoryId()) setTimeout(() => tick(), 350);
+    if (isMyPage() || editStoryId() || detailStoryId()) setTimeout(() => tick(), 350);
   });
 
   // Next.js SPA 주소 변경 감지
