@@ -25,7 +25,18 @@
 
     <div class="tab" data-panel="fill">
     <!-- TXT 자동 입력 -->
-    <p class="where">스토리 수정 화면에서 · 내 작품 → [⋯] → 수정하기</p>
+    <p class="where">내 작품에서 일괄 실행 · 또는 스토리 수정 화면에서 자동 입력</p>
+
+    <section class="group" id="dearestBox">
+      <div class="group-row">
+        <div class="grow">
+          <div class="row-title" id="dearestTitle">작품 폴더 (Dearest)</div>
+          <div class="sub small" id="dearestSub">폴더를 연결하면 최신 폴더를 알아서 찾아요</div>
+        </div>
+        <button class="btn" id="dearestOpenPanel" hidden>패널 열기</button>
+        <button class="btn" id="dearestConnect">폴더 연결</button>
+      </div>
+    </section>
 
     <label class="filebtn"><input id="txtFilesQuick" type="file" accept=".txt,.md,text/plain,text/markdown" multiple>
       <b>이미 만든 파일 넣기</b>
@@ -97,6 +108,10 @@
     <!-- 도구 열기 -->
     <p class="where">화면 위에 패널을 띄우는 도구예요</p>
     <section class="group">
+      <div class="group-row">
+        <div class="grow"><div class="row-title">폴더 자동 입력</div><div class="sub small">내 작품·수정 화면에서 Dearest 최신 폴더 패널을 열어요</div></div>
+        <button class="btn" id="openMy">열기</button>
+      </div>
       <div class="group-row">
         <div class="grow"><div class="row-title">QA 러너</div><div class="sub small">채팅 화면에서 자동 진행·기록 패널을 열고 닫아요</div></div>
         <button class="btn" id="openQa">열기</button>

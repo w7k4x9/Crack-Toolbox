@@ -292,8 +292,38 @@ async function openTool(tool) {
   try { await chrome.runtime.sendMessage({ type: "TOOLBOX_OPEN", tool }); } catch (_) {}
   window.close();
 }
+$("openMy").addEventListener("click", () => openTool("my"));
 $("openQa").addEventListener("click", () => openTool("qa"));
 $("openBump").addEventListener("click", () => openTool("bump"));
+
+// --------------------------------------------------------------- Dearest 폴더 연결 상태
+async function refreshDearestBox() {
+  try {
+    const st = await chrome.runtime.sendMessage({ type: "DEAREST_STATUS" });
+    if (st?.ok) {
+      $("dearestTitle").textContent = `📁 ${st.rootName}`;
+      $("dearestSub").textContent = `최신 폴더 ${st.count}개 인식됨 · 내 작품에서 일괄/개별 자동 입력`;
+      $("dearestConnect").textContent = "변경";
+      $("dearestOpenPanel").hidden = false;
+    } else if (st?.needPermission) {
+      $("dearestTitle").textContent = `📁 ${st.rootName || "Dearest"} (권한 필요)`;
+      $("dearestSub").textContent = "크롬 재시작 후 읽기 권한을 한 번 더 허용해 주세요";
+      $("dearestConnect").textContent = "권한 허용";
+      $("dearestOpenPanel").hidden = true;
+    } else {
+      $("dearestTitle").textContent = "작품 폴더 (Dearest)";
+      $("dearestSub").textContent = "한 번 연결하면 작품별 최신 폴더를 알아서 불러와요";
+      $("dearestConnect").textContent = "폴더 연결";
+      $("dearestOpenPanel").hidden = true;
+    }
+  } catch (_) {}
+}
+$("dearestConnect").addEventListener("click", async () => {
+  try { await chrome.runtime.sendMessage({ type: "DEAREST_OPEN_PICKER", autoClose: true }); } catch (_) {}
+  window.close();
+});
+$("dearestOpenPanel").addEventListener("click", () => openTool("my"));
+refreshDearestBox();
 
 function showUpdate(info, checked = false) {
   const note = $("updateNote");
@@ -384,7 +414,7 @@ document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.addEventListener(
 chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
   const url = tab?.url || "";
   let name = null;
-  if (url.startsWith("https://crack.wrtn.ai/builder/story")) name = "fill";
+  if (url.startsWith("https://crack.wrtn.ai/builder/story") || url.startsWith("https://crack.wrtn.ai/my")) name = "fill";
   else if (/^https:\/\/crack\.wrtn\.ai\/detail\//.test(url)) name = "reply";
   if (!name) { try { name = localStorage.getItem(TAB_KEY); } catch (_) {} }
   showTab(["fill", "reply", "tools"].includes(name) ? name : "fill");

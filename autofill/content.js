@@ -2877,11 +2877,11 @@
     return { pick, meta, rating, fileHint, warningText: warns.join(" ") };
   }
 
-  async function applyConfirmWithPatchNote(rawNoteText, label, ui) {
+  async function applyConfirmWithPatchNote(rawNoteText, label, ui, { allowEmpty = false } = {}) {
     abortRequested = false;
     currentStage = "수정 확정 · 패치노트 입력";
     let noteText = String(rawNoteText ?? "").trim();
-    if (!noteText) throw new Error("입력할 패치노트 내용이 비어 있습니다.");
+    if (!noteText && !allowEmpty) throw new Error("입력할 패치노트 내용이 비어 있습니다.");
     if (noteText.length > 300) {
       ui.log(`패치노트가 300자를 넘어 앞 300자만 입력합니다. (${noteText.length}자 → 300자)`, "warn");
       noteText = noteText.slice(0, 300);
@@ -2901,6 +2901,10 @@
       if (dialog) {
         const text = dialog.textContent || "";
         if (text.includes("업데이트 확인")) {
+          if (!noteText) {
+            ui.log("‘업데이트 확인’ 창을 열었습니다. 내용을 확인한 뒤 [등록]을 직접 눌러 주세요.", "ok");
+            return true;
+          }
           const noteBox = await waitFor(() => dialog.querySelector("textarea"), 3000, 100);
           if (!noteBox) throw new Error("‘업데이트 확인’ 창에서 패치노트 입력칸을 찾지 못했습니다.");
           noteBox.focus();
@@ -3001,27 +3005,45 @@
       if (parsed.shortcut !== null) await fillShortcuts(parsed.shortcut, ui);
 
       currentStage = "완료";
+      await stopTrustedInput();
       ui.done(
         parsed.patchnote
           ? `선택한 항목(${fillSelected.join(", ")})의 입력과 검증이 끝났습니다. 아래 패치노트를 확인한 뒤 [수정 확정]을 누르면 [수정]을 누르고 패치노트를 붙여넣어요.`
           : `선택한 항목(${fillSelected.join(", ")})의 입력과 화면 값 검증이 끝났습니다. 선택하지 않은 영역은 건드리지 않았습니다. 상단 ‘수정’은 자동으로 누르지 않았습니다.`,
         "ok"
       );
+      let patched = false;
       if (parsed.patchnote) {
         const ctx = await resolvePatchContext(parsed.patchnote, payload.fileSources || {});
-        ui.mountPatchNote(parsed.patchnote, ctx.pick, ctx.warningText, async (text, label) => {
+        const mounted = ui.mountPatchNote(parsed.patchnote, ctx.pick, ctx.warningText, async (text, label) => {
           try {
             await applyConfirmWithPatchNote(text, label, ui);
           } catch (err) {
             ui.log(`오류: ${err.message}`, "err");
           }
         });
+        if (payload.autoConfirmPatch && mounted && !ctx.warningText) {
+          try {
+            await applyConfirmWithPatchNote(mounted.getText(), mounted.getLabel(), ui);
+            patched = true;
+          } catch (err) {
+            ui.log(`수정 확정 중 오류: ${err.message}`, "err");
+          }
+        }
+      } else if (payload.autoConfirmPatch) {
+        try {
+          await applyConfirmWithPatchNote("", "", ui, { allowEmpty: true });
+        } catch (err) {
+          ui.log(`수정 창 열기 오류: ${err.message}`, "err");
+        }
       }
+      return { ok: true, patched };
     } catch (error) {
       console.error("[크랙 툴박스 · TXT 자동 입력]", currentStage, error);
       ui.log(`중단 위치: ${currentStage}`, "err");
       ui.log(`오류: ${error.message}`, "err");
       ui.done("여기까지 입력된 내용은 저장되지 않았습니다. 원상복구하려면 상단 ‘수정’을 누르지 말고 페이지를 새로고침하세요.", "warn", true);
+      return { ok: false, error: error.message || String(error) };
     } finally {
       await stopTrustedInput();
     }
@@ -3042,6 +3064,7 @@
     });
   }
 
+  globalThis.__CRACK_TXT_AUTOFILL_API__ = { run, runConfirmPatchOnly };
   globalThis.__CRACK_TXT_AUTOFILL_V47_TEST__ = {
     run,
     runConfirmPatchOnly,
