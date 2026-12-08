@@ -165,9 +165,61 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   return true;
 });
 
-// ------------------------------------------------------------ ⑤ Dearest 폴더 자동 인식
+// ------------------------------------------------------------ ⑤ Dearest 폴더 자동 인식 · 내 작품 목록
 const D = self.ToolboxDearest;
 const RESCAN_TTL = 15000;
+const CRACK_API = "https://crack-api.wrtn.ai/crack-api";
+
+async function getCrackAccessToken() {
+  if (!chrome.cookies) return null;
+  try {
+    const c = await chrome.cookies.get({ url: CRACK, name: "access_token" });
+    if (c && c.value) return c.value;
+    const all = await chrome.cookies.getAll({ name: "access_token" });
+    const hit = all.find((x) => /(^|\.)wrtn\.ai$/.test(x.domain.replace(/^\./, "")));
+    return hit ? hit.value : null;
+  } catch (_) { return null; }
+}
+
+async function fetchMyStoriesFromApi() {
+  const token = await getCrackAccessToken();
+  if (!token) return { ok: false, login: true, error: "크랙 로그인 쿠키를 찾지 못했어요." };
+  const out = [];
+  let cursor = null;
+  for (let page = 0; page < 40; page++) {
+    const url = `${CRACK_API}/content/me?limit=20&sort=createdAt` + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : "");
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      credentials: "omit",
+      cache: "no-store",
+    });
+    if (res.status === 401) return { ok: false, login: true, error: "크랙 로그인이 필요해요." };
+    if (!res.ok) return { ok: false, error: `내 작품 목록 응답 오류 (${res.status})` };
+    const json = await res.json().catch(() => null);
+    const d = (json && (json.data || json)) || {};
+    const list = d.contents || d.items || d.list || d.stories || [];
+    if (!Array.isArray(list) || !list.length) break;
+    for (const x of list) {
+      const type = String(x.type || "story").toLowerCase();
+      if (type === "character") continue;
+      const storyId = String(x.sourceId || x._id || "");
+      if (!storyId) continue;
+      out.push({
+        storyId,
+        sourceId: String(x.sourceId || ""),
+        id: String(x._id || ""),
+        name: String(x.name || "").trim(),
+        isAdult: !!x.isAdult,
+        type,
+        visibility: String(x.visibility || ""),
+      });
+    }
+    cursor = d.nextCursor || d.cursor || null;
+    if (!cursor) break;
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  return { ok: true, stories: out };
+}
 
 async function ensureDearestIndex({ force = false } = {}) {
   const handle = await D.getRootHandle();
@@ -203,12 +255,15 @@ async function openFolderPicker(autoClose = false) {
   return { ok: true };
 }
 
-const DEAREST_TYPES = ["DEAREST_OPEN_PICKER", "DEAREST_STATUS", "DEAREST_SCAN", "DEAREST_MATCH", "DEAREST_READ_FILES"];
+const DEAREST_TYPES = ["DEAREST_OPEN_PICKER", "DEAREST_STATUS", "DEAREST_SCAN", "DEAREST_MATCH", "DEAREST_READ_FILES", "DEAREST_FETCH_MY_WORKS"];
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!DEAREST_TYPES.includes(msg?.type)) return;
   (async () => {
     if (msg.type === "DEAREST_OPEN_PICKER") {
       return openFolderPicker(!!msg.autoClose);
+    }
+    if (msg.type === "DEAREST_FETCH_MY_WORKS") {
+      return fetchMyStoriesFromApi();
     }
     if (msg.type === "DEAREST_STATUS" || msg.type === "DEAREST_SCAN") {
       const res = await ensureDearestIndex({ force: msg.type === "DEAREST_SCAN" || !!msg.force });

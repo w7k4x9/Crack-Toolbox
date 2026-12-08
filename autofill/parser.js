@@ -514,8 +514,13 @@
 
   function inferAudienceFromStoryName(storyName, titleNames = []) {
     if (!storyName || titleNames.length < 2) return null;
-    const foldedStory = foldName(storyName);
-    const exactIndex = titleNames.findIndex((n) => tightName(n) === tightName(storyName));
+    const cleanedStory = String(storyName)
+      .replace(/\s*ˢᵃᶠᵉᵗʸ\s*$/u, "")
+      .normalize("NFKC")
+      .replace(/\s*(?:safety|\(\s*u?s\s*\)|\[\s*u?s\s*\])\s*$/i, "")
+      .trim();
+    const foldedStory = foldName(cleanedStory);
+    const exactIndex = titleNames.findIndex((n) => tightName(n) === tightName(cleanedStory));
     if (exactIndex === 0) return "female";
     if (exactIndex === 1) return "male";
     const foldedIndex = titleNames.findIndex((n) => foldName(n) === foldedStory);

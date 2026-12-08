@@ -19,7 +19,12 @@
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const normTitle = (s) => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[!！?？.,·・~〜\-–—_\s()（）\[\]【】]+/g, '');
+  const stripSafetySuffix = (s) => String(s ?? '')
+    .replace(/\s*ˢᵃᶠᵉᵗʸ\s*$/u, '')
+    .normalize('NFKC')
+    .replace(/\s*(?:safety|\(\s*u?s\s*\)|\[\s*u?s\s*\])\s*$/i, '')
+    .trim();
+  const normTitle = (s) => stripSafetySuffix(s).toLowerCase().replace(/[!！?？.,·・~〜\-–—_\s()（）\[\]【】]+/g, '');
   const visible = (el) => !!(el && el.isConnected && el.getClientRects().length && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden');
 
   const TAB_ID = (() => {
@@ -111,14 +116,36 @@
     return scanMyStories();
   }
 
+  // ---------- 내 작품 목록 가져오기 (크랙 API 우선 → 화면 스캔 폴백) ----------
+  let cachedMyStories = null;
+  let cachedMyAt = 0;
+
+  async function fetchAllMyStories(force = false) {
+    if (!force && cachedMyStories && Date.now() - cachedMyAt < 20000) return cachedMyStories;
+    const api = await sendBg({ type: 'DEAREST_FETCH_MY_WORKS' });
+    if (api?.ok && Array.isArray(api.stories) && api.stories.length) {
+      cachedMyStories = api.stories;
+      cachedMyAt = Date.now();
+      return cachedMyStories;
+    }
+    const dom = await scanMyStories();
+    if (dom.length) {
+      cachedMyStories = dom;
+      cachedMyAt = Date.now();
+    }
+    return dom;
+  }
+
   // ---------- 현재 수정 화면 작품 정보 읽기 ----------
   function parseRawMeta(raw) {
     if (!raw || typeof raw !== 'object') return null;
+    const name = String(raw.name || '').trim();
     let isAdult = null;
     if (typeof raw.isAdult === 'boolean') isAdult = raw.isAdult;
     else if (typeof raw.adult === 'boolean') isAdult = raw.adult;
     else if (typeof raw.isSafety === 'boolean') isAdult = !raw.isSafety;
-    return { name: String(raw.name || '').trim(), isAdult, id: String(raw._id || raw.sourceId || raw.storyId || '') };
+    else if (/\s*ˢᵃᶠᵉᵗʸ\s*$/u.test(name) || /\bsafety\s*$/i.test(name.normalize('NFKC'))) isAdult = false;
+    return { name, isAdult, id: String(raw._id || raw.sourceId || raw.storyId || '') };
   }
 
   async function readEditMeta() {
@@ -147,41 +174,58 @@
     return null;
   }
 
-  // ---------- /my에서 작품 [⋯] → [수정하기] 클릭 ----------
+  // ---------- 작품 수정 화면 열기 (storyId 검증 후 바로 이동, 실패 시 ⋯ → 수정하기 폴백) ----------
+  async function verifyEditUrl(id) {
+    if (!id || id.startsWith('dom-')) return null;
+    const url = `/builder/story?storyId=${encodeURIComponent(id)}&type=edit`;
+    try {
+      const res = await fetch(url, { credentials: 'include', cache: 'no-store' });
+      if (!res.ok) return null;
+      const html = await res.text();
+      const hit = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+      if (hit) {
+        const raw = JSON.parse(hit[1])?.props?.pageProps?.initialSavedRawDataInEditMode;
+        if (raw && typeof raw.name === 'string') return url;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   async function openStoryFromMy(item) {
-    const tryClickMenu = async () => {
+    // 1) 가장 확실한 경로: sourceId(또는 id)로 수정 화면 URL 검증 후 바로 이동
+    const candidates = [...new Set([item.sourceId, item.storyId, item.id].filter((x) => x && !String(x).startsWith('dom-')))];
+    for (const cid of candidates) {
+      const validUrl = await verifyEditUrl(cid);
+      if (validUrl) {
+        location.assign(validUrl);
+        return { ok: true };
+      }
+    }
+
+    // 2) 폴백: 화면에 카드가 보이면 [⋯] → [수정하기] 직접 클릭
+    if (isMyPage()) {
       const stories = await scanMyStories();
       const found = stories.find((s) => (item.storyId && !item.domOnly && s.storyId === item.storyId) || (normTitle(s.name) === normTitle(item.name) && s.isAdult === item.isAdult));
       const key = found?.storyId || item.storyId;
       const menuBtn = key ? document.querySelector(`button[data-tb-my-menu="${CSS.escape(key)}"]`) : null;
-      if (!menuBtn || !visible(menuBtn)) return false;
-      await realClick(menuBtn);
-      const editItem = await waitFor(() =>
-        [...document.querySelectorAll('[role="menuitem"],button,a')].find((el) => visible(el) && /^(수정하기|수정)$/.test((el.textContent || '').trim())),
-        3000, 100
-      );
-      if (!editItem) {
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        return false;
-      }
-      await realClick(editItem);
-      const moved = await waitFor(() => location.pathname === '/builder/story', 4500, 120);
-      return !!moved;
-    };
-
-    if (isMyPage()) {
-      if (await tryClickMenu()) return true;
-      // 카드가 스크롤 아래에 있을 수 있어 조금 내려서 한 번 더 시도
-      if (!item.storyId || item.domOnly) {
-        await loadMoreMyWorks();
-        if (await tryClickMenu()) return true;
+      if (menuBtn && visible(menuBtn)) {
+        await realClick(menuBtn);
+        const editItem = await waitFor(() =>
+          [...document.querySelectorAll('[role="menuitem"],[role="option"],button,a,div,span')].find((el) =>
+            visible(el) && el.children.length === 0 && /^(수정하기|수정)$/.test((el.textContent || '').trim())
+          ),
+          3000, 100
+        );
+        if (editItem) {
+          await realClick(editItem);
+          const moved = await waitFor(() => location.pathname === '/builder/story', 4500, 120);
+          if (moved) return { ok: true };
+        } else {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        }
       }
     }
-    if (item.storyId && !item.domOnly) {
-      location.assign(`/builder/story?storyId=${encodeURIComponent(item.storyId)}&type=edit`);
-      return true;
-    }
-    return false;
+    return { ok: false, error: '수정 화면 주소를 열지 못했어요. 페이지를 새로고침한 뒤 다시 시도해 주세요.' };
   }
 
   // ---------- 매칭 도우미 (클라이언트 측 인덱스 대조) ----------
@@ -195,7 +239,7 @@
     }
     if (!pool.length) return null;
     if (pool.length === 1) return pool[0];
-    const raw = String(story.name).trim();
+    const raw = stripSafetySuffix(story.name);
     if (/[?？]$/.test(raw) || /남성향/.test(raw)) return pool.find((e) => e.audience === 'male') || pool[0];
     if (/[!！]$/.test(raw) || /여성향/.test(raw)) return pool.find((e) => e.audience === 'female') || pool[0];
     return pool[0];
@@ -429,11 +473,11 @@
         await setJob(job);
         renderBatchBanner(job, `(${job.index + 1}/${job.items.length}) ${item.name} 수정 화면 여는 중…`);
         const opened = await openStoryFromMy(item);
-        if (!opened) {
+        if (!opened?.ok) {
           item.status = 'error';
-          item.error = '수정하기 버튼을 찾지 못했어요.';
+          item.error = opened?.error || '수정 화면을 열지 못했어요.';
           await setJob(job);
-          renderBatchBanner(job, `${item.name}의 [⋯ → 수정하기]를 열지 못했어요. 직접 열어 주시거나 다음 작품으로 넘겨 주세요.`, true);
+          renderBatchBanner(job, `${item.name}: ${item.error}`, true);
         }
         return;
       }
@@ -543,7 +587,7 @@
       return;
     }
 
-    const stories = await scanMyStories();
+    const stories = await fetchAllMyStories(false);
     const entries = status.entries || [];
     const rows = stories.map((s) => ({ ...s, entry: matchInEntries(entries, s) }));
     const matchedRows = rows.filter((x) => x.entry);
@@ -564,7 +608,7 @@
           <button class="icon" id="folder" title="폴더 변경">📁</button>
           <button class="icon" id="close" title="접기">✕</button>
         </div>
-        <div class="sub">📁 ${esc(status.rootName)} · 화면 작품 ${rows.length}개 중 ${matchedRows.length}개 매칭</div>
+        <div class="sub">📁 ${esc(status.rootName)} · 내 스토리 ${rows.length}개 중 ${matchedRows.length}개 매칭</div>
         <div class="sec">
           <div style="font-size:11px;color:var(--text2)">입력할 항목</div>
           <div class="chips">
@@ -575,7 +619,6 @@
           ${newestDate ? `<button class="mini" id="selNewest">최신(${newestDate})만</button>` : ''}
           <button class="mini" id="selAll">매칭 전체</button>
           <button class="mini" id="selNone">해제</button>
-          <button class="mini" id="loadMore">목록 끝까지 불러오기</button>
         </div>
         <div class="list">
           ${rows.length ? rows.map((x) => {
@@ -612,6 +655,8 @@
         phase: 'goto',
         items: pickedRows.map((x) => ({
           storyId: x.storyId,
+          sourceId: x.sourceId || x.storyId,
+          id: x.id || x.storyId,
           domOnly: !!x.domOnly,
           name: x.name,
           isAdult: x.isAdult,
@@ -626,13 +671,7 @@
 
     r.getElementById('close').onclick = () => { collapsed = true; tick(); };
     r.getElementById('folder').onclick = () => sendBg({ type: 'DEAREST_OPEN_PICKER', autoClose: true });
-    r.getElementById('rescan').onclick = async () => { await sendBg({ type: 'DEAREST_SCAN', force: true }); tick(); };
-    r.getElementById('loadMore').onclick = async (ev) => {
-      ev.target.disabled = true;
-      ev.target.textContent = '불러오는 중…';
-      await loadMoreMyWorks((n) => { ev.target.textContent = `${n}개 읽는 중…`; });
-      tick();
-    };
+    r.getElementById('rescan').onclick = async () => { await sendBg({ type: 'DEAREST_SCAN', force: true }); await fetchAllMyStories(true); tick(); };
     r.getElementById('selNewest')?.addEventListener('click', () => {
       mySelected = new Set(matchedRows.filter((x) => (x.entry.latestDir || '').startsWith(newestDate)).map((x) => x.storyId));
       tick();

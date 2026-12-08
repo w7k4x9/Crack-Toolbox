@@ -2797,12 +2797,14 @@
   // ------------------------------------------------------- 수정 확정 · 패치노트 입력
   function parseRawStoryMeta(raw) {
     if (!raw || typeof raw !== "object") return null;
+    const name = String(raw.name || "");
     let isAdult = null;
     if (typeof raw.isAdult === "boolean") isAdult = raw.isAdult;
     else if (typeof raw.adult === "boolean") isAdult = raw.adult;
     else if (typeof raw.isSafety === "boolean") isAdult = !raw.isSafety;
     else if (typeof raw.isSafe === "boolean") isAdult = !raw.isSafe;
-    return { name: String(raw.name || ""), isAdult, id: String(raw._id || raw.storyId || raw.sourceId || "") };
+    else if (/\s*ˢᵃᶠᵉᵗʸ\s*$/u.test(name) || /\bsafety\s*$/i.test(name.normalize("NFKC"))) isAdult = false;
+    return { name, isAdult, id: String(raw._id || raw.storyId || raw.sourceId || "") };
   }
 
   async function readStoryMeta() {
