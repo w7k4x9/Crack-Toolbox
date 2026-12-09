@@ -363,7 +363,7 @@
       if (j.mode === 'comment') {
         const nextItem = j.items[j.index];
         const nextId = nextItem.sourceId || nextItem.storyId;
-        location.assign(`/detail/${encodeURIComponent(nextId)}#comment`);
+        location.assign(`/detail/${encodeURIComponent(nextId)}`);
       } else {
         if (!isMyPage()) location.assign('/my');
         else tick();
@@ -431,9 +431,7 @@
     if (!read.ok) return read;
     const loader = await waitFor(() => window.__crackReplyRewriterLoad, 6000, 100);
     if (!loader) return { ok: false, error: '대댓글 바꾸기 스크립트가 아직 준비되지 않았어요.' };
-    // 상세 설명이 길어서 댓글 영역이 아직 안 보이면 먼저 아래로 내려 둔다
-    const docSc = document.scrollingElement || document.documentElement;
-    window.scrollTo(0, docSc.scrollHeight);
+    // reply/content.js의 ensureCommentTabOpen()이 [댓글] 탭을 자동으로 눌러 연다
     loader(read.text, read.name.replace(/\.(md|txt)$/i, ''));
     return { ok: true, fileName: read.name };
   }
@@ -502,7 +500,7 @@
           item.status = 'opening';
           await setJob(job);
           renderBatchBanner(job, `(${job.index + 1}/${job.items.length}) ${item.name} 작품 화면 여는 중…`);
-          location.assign(`/detail/${encodeURIComponent(targetId)}#comment`);
+          location.assign(`/detail/${encodeURIComponent(targetId)}`);
           return;
         }
         job.phase = 'filling';

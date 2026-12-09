@@ -623,15 +623,67 @@
     }) || null;
   }
 
+  // 크랙 작품 상세 화면이 [미리보기 | 정보 | 댓글] 탭 구조로 바뀜 → 댓글 탭을 먼저 눌러 연다
+  function findCommentTab() {
+    const insidePanel = (el) => !!el.closest('#crack-reply-rewriter');
+    const isCommentLabel = (el) => /^댓글(?:\s*\d+)?$/.test((el.textContent || '').trim());
+
+    // 1순위: role="tab" 중 '댓글'
+    const roleTab = [...document.querySelectorAll('[role="tab"]')].find((el) => isVisible(el) && !insidePanel(el) && isCommentLabel(el));
+    if (roleTab) return roleTab;
+
+    // 2순위: 같은 탭바(부모/조부모) 안에 '미리보기' 또는 '정보'가 함께 있는 '댓글' 요소
+    const hasTabSibling = (el) => {
+      let p = el.parentElement;
+      for (let i = 0; p && i < 3; i++, p = p.parentElement) {
+        const txt = (p.textContent || '').replace(/\s+/g, ' ');
+        if (txt.includes('미리보기') && txt.includes('정보')) return true;
+      }
+      return false;
+    };
+    const candidates = [...document.querySelectorAll('button,a,[role="button"],div,span')]
+      .filter((el) => isVisible(el) && !insidePanel(el) && isCommentLabel(el) && hasTabSibling(el));
+    if (candidates.length) {
+      // button/a/[role=button] 우선, 아니면 가장 안쪽(자식이 없는) 요소의 클릭 가능한 조상
+      const interactive = candidates.find((el) => el.matches('button,a,[role="button"]'));
+      if (interactive) return interactive;
+      const leaf = candidates.find((el) => el.children.length === 0) || candidates[candidates.length - 1];
+      return leaf.closest('button,a,[role="button"],[role="tab"]') || leaf;
+    }
+
+    // 3순위: 화면에 보이는 정확한 '댓글' 버튼/링크
+    return [...document.querySelectorAll('button,a,[role="button"]')].find((el) => isVisible(el) && !insidePanel(el) && (el.textContent || '').trim() === '댓글') || null;
+  }
+
+  async function ensureCommentTabOpen() {
+    const hasCommentsArea = () => document.querySelector('button[aria-label^="답글"]') || topComposer()?.ta;
+    if (hasCommentsArea()) return true;
+    const tab = await waitFor(findCommentTab, 5000, 150);
+    if (!tab) return false;
+    await safeClick(tab);
+    let ready = await waitFor(hasCommentsArea, 2500, 150);
+    if (!ready) {
+      try { tab.click(); } catch (_) {}
+      ready = await waitFor(hasCommentsArea, 4500, 150);
+    }
+    if (ready) await sleep(350);
+    return !!ready;
+  }
+
   async function loadAllComments(wantedNormTitles = null, onProgress = null) {
     let first = document.querySelector('button[aria-label^="답글"]') || topComposer()?.ta;
     if (!first) {
-      // 상세 설명 이미지가 길어 댓글 영역이 아직 안 불려왔으면 먼저 아래로 내려서 댓글을 깨운다
+      // [미리보기 | 정보 | 댓글] 탭 구조면 먼저 '댓글' 탭을 눌러 연다
+      await ensureCommentTabOpen();
+      first = document.querySelector('button[aria-label^="답글"]') || topComposer()?.ta;
+    }
+    if (!first) {
+      // 구형 스크롤 구조 폴백: 아래로 내려서 댓글 영역을 깨운다
       const docSc = document.scrollingElement || document.documentElement;
-      for (let i = 0; i < 14 && !first && !loadCancel; i++) {
+      for (let i = 0; i < 8 && !first && !loadCancel; i++) {
         window.scrollTo(0, docSc.scrollHeight);
         docSc.scrollTop = docSc.scrollHeight;
-        await sleep(500);
+        await sleep(450);
         first = document.querySelector('button[aria-label^="답글"]') || topComposer()?.ta;
       }
       if (!first) return { loaded: 0, matched: 0, aborted: loadCancel === 'abort' };
