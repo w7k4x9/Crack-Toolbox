@@ -43,12 +43,21 @@
     } catch (e) { resolve({ ok: false, error: String(e?.message || e) }); }
   });
 
-  async function getJob() { return cs ? ((await cs.get(JOB_KEY))[JOB_KEY] || null) : null; }
-  async function setJob(j) { if (cs) await cs.set({ [JOB_KEY]: j }); }
+  async function getJob() {
+    if (!cs) return null;
+    const j = (await cs.get(JOB_KEY))[JOB_KEY] || null;
+    // 이전 버전에서 남은 작업이거나 30분 이상 지난 미완료 작업은 자동 정리 (의도치 않은 자동 실행 방지)
+    if (j && (!j.updatedAt || Date.now() - j.updatedAt > 30 * 60 * 1000)) {
+      await cs.remove(JOB_KEY);
+      return null;
+    }
+    return j;
+  }
+  async function setJob(j) { if (cs) await cs.set({ [JOB_KEY]: { ...j, updatedAt: Date.now() } }); }
   async function clearJob() { if (cs) await cs.remove(JOB_KEY); }
   async function getPrefs() {
     const raw = cs ? (await cs.get(PREFS_KEY))[PREFS_KEY] : null;
-    return Object.assign({ kinds: [...ALL_KINDS], autoRunOnEdit: false, autoRunOnDetail: false, myMode: 'prompt' }, raw || {});
+    return Object.assign({ kinds: [...ALL_KINDS], autoRunOnEdit: false, myMode: 'prompt' }, raw || {});
   }
   async function setPrefs(patch) {
     const next = Object.assign(await getPrefs(), patch);
@@ -506,7 +515,7 @@
         job.phase = 'filling';
         await setJob(job);
       }
-      if (job.phase === 'filling' && did) {
+      if (job.phase === 'filling' && did && (!targetId || did === targetId)) {
         item.status = 'filling';
         await setJob(job);
         renderBatchBanner(job, `(${job.index + 1}/${job.items.length}) ${item.name} 댓글세트 불러오는 중…`);
@@ -535,7 +544,7 @@
         );
         return;
       }
-      if (job.phase === 'review' && did) {
+      if (job.phase === 'review' && did && (!targetId || did === targetId)) {
         const next = job.items[job.index + 1];
         renderBatchBanner(
           job,
@@ -543,6 +552,8 @@
             ? `오른쪽 아래 「대댓글 바꾸기」 창에서 바꾸기를 진행해 주세요.\n완료되면 자동으로 다음 작품(${job.index + 2}/${job.items.length}: ${next.name})으로 넘어가요.`
             : '오른쪽 아래 「대댓글 바꾸기」 창에서 확인하고 진행해 주세요.'
         );
+      } else if (did && targetId && did !== targetId) {
+        renderBatchBanner(job, `다른 작품 화면으로 이동했어요. 일괄 댓글 변경을 이어가려면 [다음 작품으로 →] 또는 [중지]를 눌러 주세요.`);
       }
       return;
     }
@@ -1025,10 +1036,6 @@
     if (collapsed) {
       const r = paint(`<button class="pill" id="open">${esc(entry.latestDir)} · 댓글세트</button>`, 68);
       r.getElementById('open').onclick = () => { collapsed = false; tick(); };
-      if (prefs.autoRunOnDetail && detailAutoRanKey !== `${did}:${entry.latestDir}`) {
-        detailAutoRanKey = `${did}:${entry.latestDir}`;
-        runCommentSetWithDearest({ name: info?.name || entry.title, isAdult: info?.isAdult, entry });
-      }
       return;
     }
 
@@ -1045,7 +1052,6 @@
           <div style="font-size:11px;color:var(--text2);margin-top:2px">${esc(entry.commentFileName)}</div>
         </div>
         <div class="foot">
-          <label class="opt"><input type="checkbox" id="autoDetail" ${prefs.autoRunOnDetail ? 'checked' : ''}>작품 화면 열면 자동으로 댓글세트 열기</label>
           <p class="msg" id="detailMsg"></p>
           <button class="btn" id="openSet">최신 댓글세트 불러오기</button>
         </div>
@@ -1053,7 +1059,6 @@
 
     r.getElementById('close').onclick = () => { collapsed = true; tick(); };
     r.getElementById('rescan').onclick = async () => { await sendBg({ type: 'DEAREST_SCAN', force: true }); tick(); };
-    r.getElementById('autoDetail').onchange = async (ev) => { await setPrefs({ autoRunOnDetail: ev.target.checked }); };
     r.getElementById('openSet').onclick = async () => {
       const msg = r.getElementById('detailMsg');
       msg.className = 'msg';
@@ -1124,11 +1129,13 @@
     if (isMyPage() || editStoryId() || detailStoryId()) setTimeout(() => tick(), 350);
   });
 
-  // Next.js SPA 주소 변경 감지
-  let lastHref = location.href;
+  // Next.js SPA 페이지 전환 감지 (/detail/<id> 안에서 탭 전환으로 쿼리/해시만 바뀌는 건 무시)
+  const routeKey = () => location.pathname === '/builder/story' ? location.pathname + location.search : location.pathname;
+  let lastRoute = routeKey();
   setInterval(() => {
-    if (location.href !== lastHref) {
-      lastHref = location.href;
+    const cur = routeKey();
+    if (cur !== lastRoute) {
+      lastRoute = cur;
       setTimeout(() => tick(), 600);
     }
   }, 600);
